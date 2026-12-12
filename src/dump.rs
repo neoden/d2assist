@@ -1,6 +1,7 @@
 //! Builds the inventory dump (character, mercenary, shared stash) from parsed saves.
 
 use crate::describe::{describe, merge, mods_to_stats, RawStat};
+use crate::names;
 use crate::tables::{BaseItem, BaseKind, GameData};
 use d2s::{
     BodyLocation, CharacterFlags, D2Save, D2StashSave, Item, ItemFlags, ItemMode, ItemQuality, QualityData, QuestFlags,
@@ -162,7 +163,10 @@ pub struct SharedStashOut {
 #[derive(Serialize)]
 pub struct QuestOut {
     pub act: u8,
+    /// English name: a stable id.
     pub quest: &'static str,
+    /// Name in the dump's language.
+    pub name: String,
     /// done | reward_pending | started | not_started
     pub status: &'static str,
     /// What the quest gives, for the quests with a lasting reward.
@@ -183,8 +187,14 @@ pub struct DifficultyQuests {
 #[derive(Serialize)]
 pub struct OpenReward {
     pub difficulty: &'static str,
+    /// English name: a stable id.
     pub quest: &'static str,
+    /// Name in the dump's language.
+    pub name: String,
     pub reward: &'static str,
+    /// What the reward is, for pages that word it themselves:
+    /// skill_point | skill_points_2 | stat_points | life | imbue | personalize | socket | hellforge | runes | resistances.
+    pub reward_id: &'static str,
     /// reward_pending (quest done, reward not taken) | not_done
     pub status: &'static str,
 }
@@ -221,7 +231,57 @@ fn quest_status(flags: QuestFlags) -> &'static str {
     }
 }
 
-fn quests_out(save: &D2Save, unread_scrolls: i64) -> QuestsOut {
+/// String key of a quest's name in the game's string tables (`qstsa<act>q<n>`).
+fn quest_key(quest: &str) -> Option<&'static str> {
+    Some(match quest {
+        "Den of Evil" => "qstsa1q1",
+        "Sisters' Burial Grounds" => "qstsa1q2",
+        "Tools of the Trade" => "qstsa1q3",
+        "The Search for Cain" => "qstsa1q4",
+        "The Forgotten Tower" => "qstsa1q5",
+        "Sisters to the Slaughter" => "qstsa1q6",
+        "Radament's Lair" => "qstsa2q1",
+        "The Horadric Staff" => "qstsa2q2",
+        "Tainted Sun" => "qstsa2q3",
+        "Arcane Sanctuary" => "qstsa2q4",
+        "The Summoner" => "qstsa2q5",
+        "The Seven Tombs" => "qstsa2q6",
+        "Lam Esen's Tome" => "qstsa3q1",
+        "Khalim's Will" => "qstsa3q2",
+        "Blade of the Old Religion" => "qstsa3q3",
+        "The Golden Bird" => "qstsa3q4",
+        "The Blackened Temple" => "qstsa3q5",
+        "The Guardian" => "qstsa3q6",
+        "The Fallen Angel" => "qstsa4q1",
+        "Terror's End" => "qstsa4q2",
+        "Hell's Forge" => "qstsa4q3",
+        "Siege on Harrogath" => "qstsa5q1",
+        "Rescue on Mount Arreat" => "qstsa5q2",
+        "Prison of Ice" => "qstsa5q3",
+        "Betrayal of Harrogath" => "qstsa5q4",
+        "Rite of Passage" => "qstsa5q5",
+        "Eve of Destruction" => "qstsa5q6",
+        _ => return None,
+    })
+}
+
+fn reward_id(reward: &str) -> &'static str {
+    match reward {
+        "+1 skill point" => "skill_point",
+        "+2 skill points" => "skill_points_2",
+        "+5 stat points" => "stat_points",
+        "+20 life (potion)" => "life",
+        "imbue an item (Charsi)" => "imbue",
+        "personalize an item (Anya)" => "personalize",
+        "socket an item (Larzuk)" => "socket",
+        "a rune and gems" => "hellforge",
+        "Ral, Ort and Tal runes" => "runes",
+        _ => "resistances",
+    }
+}
+
+fn quests_out(data: &GameData, save: &D2Save, unread_scrolls: i64) -> QuestsOut {
+    let name_of = |quest: &str| quest_key(quest).and_then(|k| data.text_opt(k)).map(String::from).unwrap_or_else(|| quest.to_string());
     const SKILL: &str = "+1 skill point";
     let mut rewards = QuestRewards::default();
     let mut difficulties = Vec::new();
@@ -268,9 +328,9 @@ fn quests_out(save: &D2Save, unread_scrolls: i64) -> QuestsOut {
                 _ => {}
             }
             if let (Some(reward), false) = (reward, done) {
-                rewards.open.push(OpenReward { difficulty, quest, reward, status: if status == "reward_pending" { status } else { "not_done" } });
+                rewards.open.push(OpenReward { difficulty, quest, name: name_of(quest), reward, reward_id: reward_id(reward), status: if status == "reward_pending" { status } else { "not_done" } });
             }
-            quests.push(QuestOut { act, quest, status, reward });
+            quests.push(QuestOut { act, quest, name: name_of(quest), status, reward });
         }
         let respec = match quest_status(q.act5.akara_respec) {
             "done" => "used",
@@ -373,7 +433,16 @@ impl Builder<'_> {
         // Ids 1..=155 are rare suffixes, 156.. are rare prefixes.
         let first = (prefix as usize).checked_sub(156).and_then(|i| d.rare_prefixes.get(i));
         let second = (suffix as usize).checked_sub(1).and_then(|i| d.rare_suffixes.get(i));
-        [first, second].into_iter().flatten().map(|k| d.text(k)).collect::<Vec<_>>().join(" ")
+        if first.is_none() && second.is_none() {
+            return String::new();
+        }
+        let (first, second) = (first.map(|k| d.raw(k)), second.map(|k| d.raw(k)));
+        names::compose(&self.format("RareFormat", "%0 %1"), &[first.as_deref(), second.as_deref()])
+    }
+
+    /// A name format from the game's strings ([`names::compose`]), or the English one when missing.
+    fn format(&self, key: &str, english: &str) -> String {
+        if self.data.text_opt(key).is_some() { self.data.raw(key) } else { english.to_string() }
     }
 
     /// Display name plus the level requirement contributed by the name-giving affixes.
@@ -381,6 +450,9 @@ impl Builder<'_> {
         let d = self.data;
         let mut level_req = 0;
         let mut name = base_name.to_string();
+        // The base name as the game has it, with its grammatical gender, for the affixes to agree with.
+        let base_raw = d.items.get(&item.code_string()).map_or_else(|| base_name.to_string(), |b| d.raw(&b.name_key));
+        let base_raw = Some(base_raw.as_str());
         if item.flags.contains(ItemFlags::IS_EAR) {
             out.name = format!("{} (level {})", sprintf_ear(&item.ear_name, base_name), item.ear_level);
             return 0;
@@ -401,12 +473,9 @@ impl Builder<'_> {
                     let p = d.prefixes.get(*prefix as usize).filter(|_| *prefix != 0);
                     let s = d.suffixes.get(*suffix as usize).filter(|_| *suffix != 0);
                     level_req = p.map_or(0, |e| e.level_req).max(s.map_or(0, |e| e.level_req));
-                    name = [p.map(|e| d.text(&e.name_key)), Some(name), s.map(|e| d.text(&e.name_key))]
-                        .into_iter()
-                        .flatten()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let piece = |e: Option<&crate::tables::NamedEntry>| e.map(|e| d.raw(&e.name_key)).filter(|s| !s.is_empty());
+                    let (p, s) = (piece(p), piece(s));
+                    name = names::compose(&self.format("MagicFormat", "%0 %1 %2"), &[p.as_deref(), base_raw, s.as_deref()]);
                 }
                 Some(QualityData::RareCraft(r)) => {
                     let rare = self.rare_name(r.name_prefix, r.name_suffix);
@@ -425,10 +494,12 @@ impl Builder<'_> {
                 }
                 Some(QualityData::Inferior { file_index }) => {
                     if let Some(k) = d.low_quality.get(*file_index as usize) {
-                        name = format!("{} {name}", d.text(k));
+                        name = names::compose(&self.format("LowqualityFormat", "%0 %1"), &[Some(&d.raw(k)), base_raw]);
                     }
                 }
-                Some(QualityData::Superior { .. }) => name = format!("{} {name}", d.text("Hiquality")),
+                Some(QualityData::Superior { .. }) => {
+                    name = names::compose(&self.format("HiqualityFormat", "%0 %1"), &[Some(&d.raw("Hiquality")), base_raw]);
+                }
                 _ => {}
             }
         }
@@ -438,7 +509,13 @@ impl Builder<'_> {
             out.runeword = Some(rw);
         }
         if !item.personalized_name.is_empty() {
-            name = format!("{}'s {name}", item.personalized_name);
+            // "%s's" (a name ending in s: "%s'"), "de %s", "<%s>": an owner that leads the format
+            // goes in front of the item ("Anya's Shield"), any other after it ("Bouclier de Anya").
+            let who = &item.personalized_name;
+            let key = if who.ends_with(['s', 'S']) { "PlayerNameOnItemstringX" } else { "PlayerNameOnItemstring" };
+            let fmt = d.text_opt(key).unwrap_or("%s's");
+            let owner = fmt.replacen("%s", who, 1);
+            name = if fmt.starts_with("%s") { format!("{owner} {name}") } else { format!("{name} {owner}") };
         }
         out.name = name;
         level_req
@@ -596,7 +673,7 @@ fn sort_grid(items: &mut [ItemOut]) {
 }
 
 pub fn class_name(data: &GameData, raw: u8) -> String {
-    data.classes.get(raw as usize).map(|c| c.name.clone()).unwrap_or_else(|| format!("class #{raw}"))
+    data.classes.get(raw as usize).map(|c| data.text(&c.name)).unwrap_or_else(|| format!("class #{raw}"))
 }
 
 pub fn build(data: &GameData, save: &D2Save, save_file: &str, shared: Option<(&D2StashSave, &str)>) -> Dump {
@@ -638,7 +715,7 @@ pub fn build(data: &GameData, save: &D2Save, save_file: &str, shared: Option<(&D
         save_file: save_file.to_string(),
         save_version: save.version,
         character,
-        quests: quests_out(save, save.items.0.iter().filter(|i| i.code_string() == "tr2").count() as i64),
+        quests: quests_out(data, save, save.items.0.iter().filter(|i| i.code_string() == "tr2").count() as i64),
         equipped: Vec::new(),
         belt: Vec::new(),
         inventory: Vec::new(),

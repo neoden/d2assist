@@ -3,14 +3,28 @@
 //! recipes, monsters, areas).
 
 use crate::describe::{describe_keyed, merge_keyed_ranges, mods_to_stats_at, mods_to_stats_pick, sprintf, Arg, Pick};
+use crate::files::GameFiles;
 use crate::tables::{GameData, Mod, Table};
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
 
-const TEMPLATE: &str = include_str!("reference.html");
-const DATA_PLACEHOLDER: &str = "\"__D2ADVISOR_DATA__\"";
+/// The page shell (styles and layout) and the script that renders the reference.
+/// The web build serves them as separate files; the CLI inlines both.
+pub const PAGE: &str = include_str!("page.html");
+pub const APP: &str = include_str!("app.js");
+/// Where the scripts go in the page shell.
+pub const SCRIPTS_PLACEHOLDER: &str = "<!--SCRIPTS-->";
+/// Interface translations: the lookup code and one catalog per language (`src/i18n/<code>.json`).
+pub const I18N: &str = include_str!("i18n.js");
+/// Every catalog in src/i18n, found by build.rs: `(language, JSON)`.
+pub const LOCALES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+
+/// The catalogs and the lookup code as one script: `I18N_MESSAGES = {…}` followed by `i18n.js`.
+pub fn i18n_script() -> String {
+    let catalogs: Vec<String> = LOCALES.iter().map(|(code, json)| format!("{code:?}: {}", json.trim())).collect();
+    format!("const I18N_MESSAGES = {{{}}};\n{I18N}", catalogs.join(",\n"))
+}
 /// Skill levels the per-level tables cover.
 const SKILL_LEVELS: i64 = 40;
 /// Highest level an item can drop at.
@@ -57,7 +71,8 @@ struct Ctx<'a> {
     data: &'a GameData,
     /// English strings, loaded when the reference language is not English (search aliases).
     english: Option<&'a GameData>,
-    excel: PathBuf,
+    files: &'a GameFiles,
+    excel: &'static str,
     types: HashMap<String, ItemType>,
     /// propertygroups.txt: code -> (pick mode, member modifiers).
     groups: HashMap<String, (i64, Vec<Mod>)>,
@@ -106,7 +121,7 @@ fn round1(v: f64) -> f64 {
 
 impl Ctx<'_> {
     fn table(&self, name: &str) -> Result<Table> {
-        Table::load(&self.excel, name)
+        Table::load(self.files, self.excel, name)
     }
 
     /// Puts the localized name (and the English one, when different) into `o`.
@@ -969,7 +984,8 @@ impl Ctx<'_> {
             let triple = |name: &str| json!([t.int(row, name).unwrap_or(0), t.int(row, &format!("{name}Divisor")).unwrap_or(1), t.int(row, &format!("{name}Min")).unwrap_or(0)]);
             ratios.push(json!({"uber": flag(&t, row, "Uber"), "cls": flag(&t, row, "Class Specific"), "u": triple("Unique"), "s": triple("Set"), "r": triple("Rare"), "m": triple("Magic")}));
         }
-        let auto: Vec<&String> = self.types.iter().filter(|(_, t)| t.auto_tc).map(|(code, _)| code).collect();
+        let mut auto: Vec<&String> = self.types.iter().filter(|(_, t)| t.auto_tc).map(|(code, _)| code).collect();
+        auto.sort();
         let lairs: Map<String, Value> = BOSS_AREAS.iter().map(|(id, area)| (id.to_string(), Value::from(*area))).collect();
         Ok(json!({"tc": classes, "ratio": ratios, "auto": auto, "lairs": lairs}))
     }
@@ -1014,20 +1030,22 @@ impl Ctx<'_> {
 pub fn render(data: &Value) -> Result<String> {
     // "</" must not appear inside the inline <script> block.
     let payload = serde_json::to_string(data)?.replace("</", "<\\/");
-    Ok(TEMPLATE.replacen(DATA_PLACEHOLDER, &payload, 1))
+    let i18n = i18n_script().replace("</", "<\\/");
+    let scripts = format!("<script>\n{i18n}</script>\n<script>\nconst DATA = {payload};\n</script>\n<script>\n{APP}</script>");
+    Ok(PAGE.replacen(SCRIPTS_PLACEHOLDER, &scripts, 1))
 }
 
-/// Collects the reference data for `lang` out of the tables in `data_dir`.
+/// Collects the reference data for `lang` out of the game files.
 /// `owned` is the player's characters and stashes, shown on the page's own tab.
 /// `mark_skills` wraps skill names in property lines in invisible marks, which the page turns into links.
-pub fn build(data_dir: &Path, lang: &str, owned: Option<Value>, mark_skills: bool) -> Result<Value> {
-    let mut data = GameData::load(data_dir, lang, false)?;
+pub fn build(files: &GameFiles, lang: &str, owned: Option<Value>, mark_skills: bool) -> Result<Value> {
+    let mut data = GameData::load(files, lang, false)?;
     data.mark_skills = mark_skills;
-    let english = if lang == "enUS" { None } else { Some(GameData::load(data_dir, "enUS", false)?) };
-    let excel = GameData::excel_dir(data_dir, false);
+    let english = if lang == "enUS" { None } else { Some(GameData::load(files, "enUS", false)?) };
+    let excel = GameFiles::excel_dir(false);
 
     let mut types = HashMap::new();
-    let t = Table::load(&excel, "itemtypes.txt")?;
+    let t = Table::load(files, excel, "itemtypes.txt")?;
     for row in &t.rows {
         let code = t.get(row, "Code");
         if code.is_empty() {
@@ -1048,7 +1066,7 @@ pub fn build(data_dir: &Path, lang: &str, owned: Option<Value>, mark_skills: boo
     }
 
     let mut groups = HashMap::new();
-    if let Ok(t) = Table::load(&excel, "propertygroups.txt") {
+    if let Ok(t) = Table::load(files, excel, "propertygroups.txt") {
         for row in &t.rows {
             let mut members = Vec::new();
             for i in 1..=8 {
@@ -1063,8 +1081,8 @@ pub fn build(data_dir: &Path, lang: &str, owned: Option<Value>, mark_skills: boo
         }
     }
 
-    let ctx = Ctx { data: &data, english: english.as_ref(), excel, types, groups };
-    let build_id = std::fs::read_to_string(data_dir.join(crate::casc::BUILD_MARKER)).unwrap_or_default();
+    let ctx = Ctx { data: &data, english: english.as_ref(), files, excel, types, groups };
+    let build_id = files.build_id().unwrap_or_default();
     let labels: Map<String, Value> = [
         ("normal", "strCreateGameNormalText"),
         ("nightmare", "strCreateGameNightmareText"),

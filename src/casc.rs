@@ -4,12 +4,11 @@
 //! Only what is needed to pull the text tables and string files out of the
 //! game is implemented: build config -> TVFS manifest -> BLTE-decoded files.
 
+use crate::files::{GameFiles, BUILD_MARKER};
 use anyhow::{anyhow, bail, Context, Result};
 use flate2::read::ZlibDecoder;
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::Read;
 
 /// String tables the dump and the reference need (file stems under `data/local/lng/strings`).
 const STRING_FILES: &[&str] = &[
@@ -28,9 +27,6 @@ const STRING_FILES: &[&str] = &[
     "shrines",
     "quests",
 ];
-
-/// Name of the marker file that records which game build the data came from.
-pub const BUILD_MARKER: &str = "build.txt";
 
 struct Location {
     segment: u8,
@@ -54,23 +50,19 @@ impl Location {
     }
 }
 
-struct Container {
-    data_dir: PathBuf,
+/// Reads `len` bytes at `offset` of an archive file in the game's `data` folder
+/// (`name` is like `00-00000012.data`).
+pub type ReadFn<'a> = dyn FnMut(&str, u64, usize) -> Result<Vec<u8>> + 'a;
+
+/// Name of the archive file holding a location.
+fn archive_name(loc: &Location) -> String {
+    format!("{:02x}-{:08x}.data", loc.segment, loc.archive)
 }
 
-impl Container {
-    fn read_raw(&self, loc: &Location) -> Result<Vec<u8>> {
-        let path = self.data_dir.join(format!("{:02x}-{:08x}.data", loc.segment, loc.archive));
-        let mut f = File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-        f.seek(SeekFrom::Start(loc.offset))?;
-        let mut buf = vec![0u8; loc.encoded_size as usize];
-        f.read_exact(&mut buf).with_context(|| format!("reading {}", path.display()))?;
-        Ok(buf)
-    }
-
-    fn read(&self, loc: &Location) -> Result<Vec<u8>> {
-        decode(&self.read_raw(loc)?)
-    }
+fn read_blob(read: &mut ReadFn, loc: &Location) -> Result<Vec<u8>> {
+    let name = archive_name(loc);
+    let raw = read(&name, loc.offset, loc.encoded_size as usize).with_context(|| format!("reading data/{name}"))?;
+    decode(&raw)
 }
 
 fn inflate(data: &[u8]) -> Result<Vec<u8>> {
@@ -210,15 +202,7 @@ struct BuildConfig {
     manifests: Vec<(String, u32)>,
 }
 
-fn read_build_config(game_dir: &Path) -> Result<BuildConfig> {
-    let path = game_dir.join("data/.build.config");
-    let text = std::fs::read_to_string(&path).with_context(|| {
-        format!(
-            "{} not found. Only the Steam (static container) install layout is supported; \
-             for other installs extract the tables yourself and pass --data-dir",
-            path.display()
-        )
-    })?;
+fn parse_build_config(text: &str) -> Result<BuildConfig> {
     let mut kv = BTreeMap::new();
     for line in text.lines() {
         if let Some((k, v)) = line.split_once('=') {
@@ -228,7 +212,7 @@ fn read_build_config(game_dir: &Path) -> Result<BuildConfig> {
     let root_key = kv
         .get("vfs-root")
         .and_then(|v| v.split_whitespace().nth(1))
-        .ok_or_else(|| anyhow!("vfs-root missing in {}", path.display()))?
+        .ok_or_else(|| anyhow!("vfs-root missing in data/.build.config"))?
         .to_string();
     let mut manifests = Vec::new();
     for i in 1.. {
@@ -244,9 +228,10 @@ fn read_build_config(game_dir: &Path) -> Result<BuildConfig> {
     Ok(BuildConfig { root_key, manifests })
 }
 
-/// Identifier of the installed game build (changes whenever the game is patched).
-pub fn build_id(game_dir: &Path) -> Result<String> {
-    let cfg = read_build_config(game_dir)?;
+/// Identifier of the installed game build (changes whenever the game is patched),
+/// from the contents of `data/.build.config`.
+pub fn build_id(build_config: &str) -> Result<String> {
+    let cfg = parse_build_config(build_config)?;
     Ok(cfg.manifests.iter().map(|(k, _)| k.as_str()).chain([cfg.root_key.as_str()]).collect::<Vec<_>>().join(" "))
 }
 
@@ -273,28 +258,66 @@ fn wanted(path: &str) -> Option<String> {
     STRING_FILES.contains(&stem).then(|| format!("strings/{stem}.json"))
 }
 
-/// Extracts the game tables and string files into `out_dir`. Returns the number of files written.
-pub fn extract(game_dir: &Path, out_dir: &Path) -> Result<usize> {
-    let cfg = read_build_config(game_dir)?;
-    let container = Container { data_dir: game_dir.join("data") };
-    let mut written = 0;
+/// Extracts the game tables and string files, given the contents of `data/.build.config`
+/// and a way to read the archive files next to it.
+pub fn extract(build_config: &str, read: &mut ReadFn) -> Result<GameFiles> {
+    let cfg = parse_build_config(build_config)?;
+    let mut out = GameFiles::new();
     for (ekey, size) in &cfg.manifests {
         if *ekey == cfg.root_key {
             continue;
         }
-        let manifest = container.read(&Location::from_key(&hex_decode(ekey)?, *size)?)?;
+        let manifest = read_blob(read, &Location::from_key(&hex_decode(ekey)?, *size)?)?;
         for (path, loc) in parse_tvfs(&manifest)? {
             let Some(rel) = wanted(&path) else { continue };
-            let data = container.read(&loc).with_context(|| format!("extracting {path}"))?;
-            let dest = out_dir.join(&rel);
-            std::fs::create_dir_all(dest.parent().unwrap())?;
-            std::fs::write(&dest, data).with_context(|| format!("writing {}", dest.display()))?;
-            written += 1;
+            let data = read_blob(read, &loc).with_context(|| format!("extracting {path}"))?;
+            out.insert(&rel, data);
         }
     }
-    if written == 0 {
-        bail!("no game tables found in {}", game_dir.display());
+    if out.is_empty() {
+        bail!("no game tables found in the game archives");
     }
-    std::fs::write(out_dir.join(BUILD_MARKER), build_id(game_dir)?)?;
-    Ok(written)
+    out.insert(BUILD_MARKER, build_id(build_config)?.into_bytes());
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dir {
+    //! Reading the archives of a game install on disk.
+
+    use crate::files::GameFiles;
+    use anyhow::{Context, Result};
+    use std::fs::File;
+    use std::io::{Read, Seek, SeekFrom};
+    use std::path::Path;
+
+    /// Contents of `<game_dir>/data/.build.config`.
+    pub fn build_config(game_dir: &Path) -> Result<String> {
+        let path = game_dir.join("data/.build.config");
+        std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "{} not found. Only the Steam (static container) install layout is supported; \
+                 for other installs extract the tables yourself and pass --data-dir",
+                path.display()
+            )
+        })
+    }
+
+    pub fn build_id(game_dir: &Path) -> Result<String> {
+        super::build_id(&build_config(game_dir)?)
+    }
+
+    /// Extracts the game tables from the install in `game_dir`.
+    pub fn extract(game_dir: &Path) -> Result<GameFiles> {
+        let config = build_config(game_dir)?;
+        let data_dir = game_dir.join("data");
+        let mut read = |name: &str, offset: u64, len: usize| -> Result<Vec<u8>> {
+            let mut f = File::open(data_dir.join(name))?;
+            f.seek(SeekFrom::Start(offset))?;
+            let mut buf = vec![0u8; len];
+            f.read_exact(&mut buf)?;
+            Ok(buf)
+        };
+        super::extract(&config, &mut read).with_context(|| format!("extracting from {}", game_dir.display()))
+    }
 }

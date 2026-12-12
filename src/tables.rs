@@ -1,9 +1,9 @@
 //! Game tables (`excel/*.txt`) and localized strings needed to name and
 //! describe items.
 
+use crate::files::GameFiles;
 use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
-use std::path::Path;
 
 /// A tab-separated game table.
 pub struct Table {
@@ -12,12 +12,12 @@ pub struct Table {
 }
 
 impl Table {
-    pub fn load(dir: &Path, name: &str) -> Result<Table> {
-        let path = dir.join(name);
-        let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
+    /// Loads `<dir>/<name>` out of the game files.
+    pub fn load(files: &GameFiles, dir: &str, name: &str) -> Result<Table> {
+        let path = format!("{dir}/{name}");
+        let text = files.text(&path)?;
         let mut lines = text.lines();
-        let header = lines.next().ok_or_else(|| anyhow!("{} is empty", path.display()))?;
+        let header = lines.next().ok_or_else(|| anyhow!("{path} is empty"))?;
         let mut cols = HashMap::new();
         for (i, c) in header.split('\t').enumerate() {
             cols.entry(c.trim().to_string()).or_insert(i);
@@ -119,6 +119,9 @@ pub struct GameData {
     /// Wrap skill names in property lines in [`SKILL_MARK`] so the reference page can link them.
     pub mark_skills: bool,
     strings: HashMap<String, String>,
+    /// The same strings as the game has them: grammatical forms (`[ms]…[fs]…`) and colour codes kept.
+    /// Item names are put together from these (see [`crate::names`]).
+    raw_strings: HashMap<String, String>,
     runeword_keys: HashMap<u16, String>,
     pub items: HashMap<String, BaseItem>,
     /// Item type code -> internal (English) type name.
@@ -184,27 +187,21 @@ fn pair(t: &Table, row: &[String], min: &str, max: &str) -> Option<(i64, i64)> {
 }
 
 impl GameData {
-    /// Loads tables from `<dir>/excel` (or `<dir>/excel/base` for pre-expansion-pack
-    /// characters) and strings from `<dir>/strings` in the given language.
-    pub fn load(dir: &Path, lang: &str, base_game: bool) -> Result<GameData> {
-        let excel = Self::excel_dir(dir, base_game);
-        let excel = excel.as_path();
+    /// Loads tables from `excel` (or `excel/base` for pre-expansion-pack
+    /// characters) and strings from `strings` in the given language.
+    pub fn load(files: &GameFiles, lang: &str, base_game: bool) -> Result<GameData> {
+        let excel = GameFiles::excel_dir(base_game);
 
         let mut strings = HashMap::new();
+        let mut raw_strings = HashMap::new();
         let mut runeword_keys = HashMap::new();
         let mut lang_seen = false;
-        let string_dir = dir.join("strings");
-        let mut files: Vec<_> = std::fs::read_dir(&string_dir)
-            .with_context(|| format!("reading {}", string_dir.display()))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .collect();
-        files.sort();
-        for path in files {
-            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            let entries: Vec<serde_json::Value> = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-                .with_context(|| format!("parsing {}", path.display()))?;
-            let is_runes = path.file_stem().is_some_and(|s| s == "item-runes");
+        let string_files = files.iter().filter(|(p, _)| p.starts_with("strings/") && p.ends_with(".json"));
+        for (path, bytes) in string_files {
+            let text = String::from_utf8_lossy(bytes);
+            let entries: Vec<serde_json::Value> =
+                serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("parsing {path}"))?;
+            let is_runes = path == "strings/item-runes.json";
             for e in entries {
                 let Some(key) = e.get("Key").and_then(|k| k.as_str()) else { continue };
                 let localized = e.get(lang).and_then(|v| v.as_str());
@@ -212,6 +209,7 @@ impl GameData {
                 let value = localized.filter(|s| !s.is_empty()).or_else(|| e.get("enUS").and_then(|v| v.as_str()));
                 if let Some(value) = value {
                     strings.entry(key.to_string()).or_insert_with(|| clean(value));
+                    raw_strings.entry(key.to_string()).or_insert_with(|| value.to_string());
                 }
                 if is_runes && key.starts_with("Runeword") {
                     if let Some(id) = e.get("id").and_then(|v| v.as_u64()) {
@@ -226,7 +224,7 @@ impl GameData {
 
         let mut items = HashMap::new();
         for (file, kind) in [("armor.txt", BaseKind::Armor), ("weapons.txt", BaseKind::Weapon), ("misc.txt", BaseKind::Misc)] {
-            let t = Table::load(excel, file)?;
+            let t = Table::load(files, excel, file)?;
             for row in &t.rows {
                 let code = t.get(row, "code");
                 if code.is_empty() {
@@ -253,7 +251,7 @@ impl GameData {
         }
 
         let mut item_types = HashMap::new();
-        let t = Table::load(excel, "itemtypes.txt")?;
+        let t = Table::load(files, excel, "itemtypes.txt")?;
         for row in &t.rows {
             let code = t.get(row, "Code");
             if code.is_empty() {
@@ -263,7 +261,7 @@ impl GameData {
         }
 
         let by_id = |file: &str| -> Result<HashMap<u16, NamedEntry>> {
-            let t = Table::load(excel, file)?;
+            let t = Table::load(files, excel, file)?;
             let mut map = HashMap::new();
             for row in &t.rows {
                 let (Some(id), key) = (t.int(row, "*ID"), t.get(row, "index")) else { continue };
@@ -286,7 +284,7 @@ impl GameData {
 
         // Affix ids are plain row indices (blank separator rows included).
         let affixes = |file: &str| -> Result<Vec<NamedEntry>> {
-            let t = Table::load(excel, file)?;
+            let t = Table::load(files, excel, file)?;
             Ok(t.rows
                 .iter()
                 .map(|row| NamedEntry {
@@ -299,7 +297,7 @@ impl GameData {
         let prefixes = affixes("magicprefix.txt")?;
         let suffixes = affixes("magicsuffix.txt")?;
         let names = |file: &str, col: &str| -> Result<Vec<String>> {
-            let t = Table::load(excel, file)?;
+            let t = Table::load(files, excel, file)?;
             Ok(t.rows.iter().map(|row| t.get(row, col).to_string()).collect())
         };
         let rare_prefixes = names("rareprefix.txt", "name")?;
@@ -308,7 +306,7 @@ impl GameData {
 
         let mut stats = HashMap::new();
         let mut stat_ids = HashMap::new();
-        let t = Table::load(excel, "itemstatcost.txt")?;
+        let t = Table::load(files, excel, "itemstatcost.txt")?;
         for row in &t.rows {
             let Some(id) = t.int(row, "*ID") else { continue };
             let name = t.get(row, "Stat").to_string();
@@ -333,13 +331,13 @@ impl GameData {
         }
 
         let mut skill_desc = HashMap::new();
-        let t = Table::load(excel, "skilldesc.txt")?;
+        let t = Table::load(files, excel, "skilldesc.txt")?;
         for row in &t.rows {
             skill_desc.insert(t.get(row, "skilldesc").to_string(), t.get(row, "str name").to_string());
         }
         let mut skills = HashMap::new();
         let mut skill_ids = HashMap::new();
-        let t = Table::load(excel, "skills.txt")?;
+        let t = Table::load(files, excel, "skills.txt")?;
         for row in &t.rows {
             let Some(id) = t.int(row, "*Id") else { continue };
             skill_ids.insert(t.get(row, "skill").to_lowercase(), id as u16);
@@ -355,7 +353,7 @@ impl GameData {
         }
 
         let mut monster_names = HashMap::new();
-        if let Ok(t) = Table::load(excel, "monstats.txt") {
+        if let Ok(t) = Table::load(files, excel, "monstats.txt") {
             for row in &t.rows {
                 if let Some(id) = t.int(row, "*hcIdx") {
                     monster_names.insert(id, t.get(row, "NameStr").to_string());
@@ -365,7 +363,7 @@ impl GameData {
 
         // Class index -> code, taken from playerclass.txt ("Expansion" separator rows skipped).
         let mut class_codes = HashMap::new();
-        let t = Table::load(excel, "playerclass.txt")?;
+        let t = Table::load(files, excel, "playerclass.txt")?;
         for row in &t.rows {
             let (name, code) = (t.get(row, "Player Class"), t.get(row, "Code"));
             if !code.is_empty() {
@@ -373,7 +371,7 @@ impl GameData {
             }
         }
         let mut classes = Vec::new();
-        let t = Table::load(excel, "charstats.txt")?;
+        let t = Table::load(files, excel, "charstats.txt")?;
         for row in &t.rows {
             let name = t.get(row, "class");
             if name.is_empty() || name == "Expansion" {
@@ -389,7 +387,7 @@ impl GameData {
         }
 
         let mut properties = HashMap::new();
-        let t = Table::load(excel, "properties.txt")?;
+        let t = Table::load(files, excel, "properties.txt")?;
         for row in &t.rows {
             let code = t.get(row, "code");
             if code.is_empty() {
@@ -408,7 +406,7 @@ impl GameData {
         }
 
         let mut gems = HashMap::new();
-        let t = Table::load(excel, "gems.txt")?;
+        let t = Table::load(files, excel, "gems.txt")?;
         for row in &t.rows {
             let code = t.get(row, "code");
             if code.is_empty() {
@@ -431,7 +429,7 @@ impl GameData {
         }
 
         let mut hirelings = HashMap::new();
-        if let Ok(t) = Table::load(excel, "hireling.txt") {
+        if let Ok(t) = Table::load(files, excel, "hireling.txt") {
             for row in &t.rows {
                 if let Some(id) = t.int(row, "Id") {
                     hirelings
@@ -444,6 +442,7 @@ impl GameData {
         Ok(GameData {
             mark_skills: false,
             strings,
+            raw_strings,
             runeword_keys,
             items,
             item_types,
@@ -466,17 +465,14 @@ impl GameData {
         })
     }
 
-    pub fn excel_dir(dir: &Path, base_game: bool) -> std::path::PathBuf {
-        if base_game {
-            dir.join("excel/base")
-        } else {
-            dir.join("excel")
-        }
-    }
-
     /// Localized string for a key, or the key itself when there is no translation.
     pub fn text(&self, key: &str) -> String {
         self.strings.get(key).cloned().unwrap_or_else(|| key.to_string())
+    }
+
+    /// A string as the game has it, forms and all (the key itself when there is none).
+    pub fn raw(&self, key: &str) -> String {
+        self.raw_strings.get(key).cloned().unwrap_or_else(|| key.to_string())
     }
 
     pub fn text_opt(&self, key: &str) -> Option<&str> {

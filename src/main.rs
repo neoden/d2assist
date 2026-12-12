@@ -1,17 +1,12 @@
 //! d2assist — dumps the full inventory state of a Diablo II: Resurrected
 //! character (equipment, belt, inventory, cube, stash, mercenary, shared stash).
 
-mod casc;
-mod describe;
-mod dump;
-mod reference;
-mod tables;
-
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use d2s::{CharacterFlags, D2Save, D2StashSave, GameVersion, TxtData};
+use d2assist::saves::{self, SaveBytes};
+use d2assist::tables::GameData;
+use d2assist::{casc, dump, reference, GameFiles};
 use std::path::{Path, PathBuf};
-use tables::GameData;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -122,32 +117,40 @@ fn default_data_dir() -> Result<PathBuf> {
     Ok(base.join("d2assist/gamedata"))
 }
 
-/// Makes sure the extracted tables exist and match the installed game build.
-fn ensure_data(data_dir: &Path, game_dir: Option<&Path>, explicit_data_dir: bool) -> Result<()> {
-    let marker = std::fs::read_to_string(data_dir.join(casc::BUILD_MARKER)).ok();
-    let have_data = data_dir.join("excel").is_dir();
+/// Loads the extracted tables, (re-)extracting them first when missing or out of date
+/// with the installed game build.
+fn load_data(data_dir: &Path, game_dir: Option<&Path>, explicit_data_dir: bool) -> Result<GameFiles> {
+    let files = GameFiles::from_dir(data_dir)?;
+    let have_data = files.has_tables();
+    let marker = files.build_id();
     let Some(game_dir) = game_dir else {
         if have_data {
-            return Ok(());
+            return Ok(files);
         }
         bail!("game tables not found in {} and no game install detected; pass --game-dir", data_dir.display());
     };
     // Tables the user supplied by hand carry no marker: never overwrite those.
     if have_data && marker.is_none() && explicit_data_dir {
-        return Ok(());
+        return Ok(files);
     }
-    let current = casc::build_id(game_dir);
+    let current = casc::dir::build_id(game_dir);
     match (&current, &marker) {
-        (Ok(id), Some(m)) if id == m && have_data => Ok(()),
-        (Err(_), _) if have_data => Ok(()),
+        (Ok(id), Some(m)) if id == m && have_data => Ok(files),
+        (Err(_), _) if have_data => Ok(files),
         (Err(e), _) => Err(anyhow!("{e:#}")),
         _ => {
             eprintln!("extracting game tables from {} …", game_dir.display());
-            let n = casc::extract(game_dir, data_dir)?;
-            eprintln!("extracted {n} files into {}", data_dir.display());
-            Ok(())
+            let files = extract(game_dir, data_dir)?;
+            eprintln!("extracted {} files into {}", files.len(), data_dir.display());
+            Ok(files)
         }
     }
+}
+
+fn extract(game_dir: &Path, data_dir: &Path) -> Result<GameFiles> {
+    let files = casc::dir::extract(game_dir)?;
+    files.write_dir(data_dir)?;
+    Ok(files)
 }
 
 struct SaveFile {
@@ -168,62 +171,29 @@ fn character_files(save_dir: &Path) -> Result<Vec<SaveFile>> {
     Ok(files)
 }
 
-fn is_base_game(save: &D2Save) -> bool {
-    save.character.preview.game_version != GameVersion::ReignOfTheWarlock
-}
-
-fn load_save(path: &Path, data_dir: &Path) -> Result<(D2Save, TxtData)> {
+fn read_save(path: &Path, files: &GameFiles) -> Result<(d2s::D2Save, d2s::TxtData)> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    // The header tells which table set (expansion pack or base game) the items use.
-    let version = u32::from_le_bytes(bytes.get(4..8).ok_or_else(|| anyhow!("{} is too short", path.display()))?.try_into()?);
-    let mut txt = TxtData::from_version_dir(GameData::excel_dir(data_dir, false), version)?;
-    let mut save = D2Save::from_bytes_with(&bytes, &txt).with_context(|| format!("parsing {}", path.display()))?;
-    if is_base_game(&save) {
-        txt = TxtData::from_version_dir(GameData::excel_dir(data_dir, true), version)?;
-        save = D2Save::from_bytes_with(&bytes, &txt).with_context(|| format!("parsing {}", path.display()))?;
-    }
-    Ok((save, txt))
+    saves::load_save(&bytes, files).with_context(|| format!("parsing {}", path.display()))
 }
 
-fn shared_stash_name(save: &D2Save) -> String {
-    let core = if save.character.flags.contains(CharacterFlags::HARDCORE) { "HardCore" } else { "SoftCore" };
-    let prefix = if is_base_game(save) { "" } else { "Modern" };
-    format!("{prefix}SharedStash{core}V2.d2i")
-}
-
-/// Everything the player owns: one dump per character plus each shared stash once.
-/// Characters that share a stash file can trade freely, so that file names their item pool.
-fn owned_items(save_dir: &Path, data_dir: &Path, lang: &str, mark_skills: bool) -> Result<serde_json::Value> {
-    let mut characters = Vec::new();
-    let mut stashes: Vec<serde_json::Value> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+/// Everything the player owns: all characters in the save folder plus their shared stashes.
+fn owned_items(save_dir: &Path, files: &GameFiles, lang: &str, mark_skills: bool) -> Result<serde_json::Value> {
+    let mut chars = Vec::new();
     for f in character_files(save_dir)? {
-        let (save, txt) = match load_save(&f.path, data_dir) {
-            Ok(loaded) => loaded,
-            Err(e) => {
-                eprintln!("note: skipping {}: {e:#}", f.path.display());
-                continue;
-            }
-        };
-        let mut data = GameData::load(data_dir, lang, is_base_game(&save))?;
-        data.mark_skills = mark_skills;
-        let pool = shared_stash_name(&save);
-        let stash_path = save_dir.join(&pool);
-        let stash = if seen.insert(pool.clone()) && stash_path.is_file() {
-            let bytes = std::fs::read(&stash_path)?;
-            Some(D2StashSave::from_bytes_with(&bytes, &txt).with_context(|| format!("parsing {}", stash_path.display()))?)
-        } else {
-            None
-        };
-        let mut dump = dump::build(&data, &save, &f.path.to_string_lossy(), stash.as_ref().map(|s| (s, pool.as_str())));
-        if let Some(shared) = dump.shared_stash.take() {
-            stashes.push(serde_json::to_value(shared)?);
-        }
-        let mut value = serde_json::to_value(dump)?;
-        value["pool"] = pool.into();
-        characters.push(value);
+        let bytes = std::fs::read(&f.path).with_context(|| format!("reading {}", f.path.display()))?;
+        chars.push((f.path.to_string_lossy().into_owned(), bytes));
     }
-    Ok(serde_json::json!({ "characters": characters, "stashes": stashes }))
+    let mut stashes = Vec::new();
+    for e in std::fs::read_dir(save_dir).with_context(|| format!("reading {}", save_dir.display()))? {
+        let path = e?.path();
+        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("d2i")) {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            stashes.push((name, std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?));
+        }
+    }
+    let chars: Vec<_> = chars.iter().map(|(name, bytes)| SaveBytes { name, bytes }).collect();
+    let stashes: Vec<_> = stashes.iter().map(|(name, bytes)| SaveBytes { name, bytes }).collect();
+    saves::owned_items(files, &chars, &stashes, lang, mark_skills, &mut |w| eprintln!("note: {w}"))
 }
 
 fn main() -> Result<()> {
@@ -237,23 +207,23 @@ fn main() -> Result<()> {
 
     if let Command::ExtractData = cli.command {
         let game_dir = game_dir.ok_or_else(|| anyhow!("game install not found; pass --game-dir"))?;
-        let n = casc::extract(&game_dir, &data_dir)?;
-        println!("extracted {n} files into {}", data_dir.display());
+        let files = extract(&game_dir, &data_dir)?;
+        println!("extracted {} files into {}", files.len(), data_dir.display());
         return Ok(());
     }
 
-    ensure_data(&data_dir, game_dir.as_deref(), explicit_data_dir)?;
+    let game = load_data(&data_dir, game_dir.as_deref(), explicit_data_dir)?;
     if let Command::Reference { lang, json, output, open, no_characters } = &cli.command {
         // The saves are optional here: without them the page is just the reference.
         let owned = match (no_characters, cli.save_dir.clone().map(Ok).unwrap_or_else(find_save_dir)) {
             (true, _) => None,
-            (false, Ok(dir)) => Some(owned_items(&dir, &data_dir, lang, !*json)?),
+            (false, Ok(dir)) => Some(owned_items(&dir, &game, lang, !*json)?),
             (false, Err(e)) => {
                 eprintln!("note: {e:#}; generating the reference without characters");
                 None
             }
         };
-        let data = reference::build(&data_dir, lang, owned, !*json)?;
+        let data = reference::build(&game, lang, owned, !*json)?;
         let text = if *json { serde_json::to_string(&data)? + "\n" } else { reference::render(&data)? };
         let path = match output {
             Some(p) if p.as_os_str() == "-" => {
@@ -287,9 +257,9 @@ fn main() -> Result<()> {
     match cli.command {
         Command::ExtractData | Command::Reference { .. } => unreachable!(),
         Command::List => {
-            let english = GameData::load(&data_dir, "enUS", false)?;
+            let english = GameData::load(&game, "enUS", false)?;
             for f in &files {
-                match load_save(&f.path, &data_dir) {
+                match read_save(&f.path, &game) {
                     Ok((save, _)) => println!(
                         "{}\t{}\tlevel {}\t{:?}",
                         save.name(),
@@ -309,16 +279,16 @@ fn main() -> Result<()> {
                     .ok_or_else(|| anyhow!("no character named {name:?} in {} (try `d2assist list`)", save_dir.display()))?,
                 None => &files[0],
             };
-            let (save, txt) = load_save(&file.path, &data_dir)?;
-            let data = GameData::load(&data_dir, &lang, is_base_game(&save))?;
+            let (save, txt) = read_save(&file.path, &game)?;
+            let data = GameData::load(&game, &lang, saves::is_base_game(&save))?;
 
-            let stash_name = shared_stash_name(&save);
+            let stash_name = saves::shared_stash_name(&save);
             let stash_path = save_dir.join(&stash_name);
             let stash = if no_shared_stash || !stash_path.is_file() {
                 None
             } else {
                 let bytes = std::fs::read(&stash_path)?;
-                Some(D2StashSave::from_bytes_with(&bytes, &txt).with_context(|| format!("parsing {}", stash_path.display()))?)
+                Some(saves::load_stash(&bytes, &txt).with_context(|| format!("parsing {}", stash_path.display()))?)
             };
 
             let result = dump::build(&data, &save, &file.path.to_string_lossy(), stash.as_ref().map(|s| (s, stash_name.as_str())));
