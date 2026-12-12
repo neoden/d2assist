@@ -8,6 +8,7 @@ pub mod casc;
 pub mod describe;
 pub mod dump;
 pub mod files;
+pub mod icons;
 pub mod names;
 pub mod reference;
 pub mod saves;

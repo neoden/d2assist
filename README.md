@@ -63,6 +63,23 @@ The generated reference goes to `~/.local/share/d2assist/reference.html` by defa
 
 Game data is not included in this repository or in the site — it is read from your own copy of the game.
 
+## Data kept in the browser
+
+All of it goes through `src/storage.js`: the list of keys and what each holds, a schema version
+with migrations, and the backup file. Three kinds of data, treated differently:
+
+- made by the user (tracked items, opened pictures, settings): migrated with care; what a migration
+  cannot carry over is kept under `backup.<schema>.*`, never dropped silently;
+- the user's save files: kept as raw bytes, never transformed, parsed afresh on every visit;
+- the game tables and pictures: a cache of the game folder, replaced by reading it again.
+
+Tracked entries use ids that do not change with the language (table names, item codes). Data
+written by a newer version of the page (another tab) is read but never written over. The data
+dialog saves everything the user made, saves included, into one backup file and restores it.
+
+Changing what a key holds: bump `SCHEMA` in `src/storage.js`, add a migration, and add a snapshot of
+the old data with the expected result to `tools/test-storage.mjs` (the site build runs it).
+
 ## Interface languages
 
 Item, skill, monster and area names come from the game in any of its 13 languages. The interface

@@ -62,6 +62,9 @@ enum Command {
         /// Leave your characters and stash out (reference data only).
         #[arg(long)]
         no_characters: bool,
+        /// Leave the item pictures out (a much smaller page).
+        #[arg(long)]
+        no_icons: bool,
     },
     /// (Re-)extract the game tables from the installed game.
     ExtractData,
@@ -122,6 +125,8 @@ fn default_data_dir() -> Result<PathBuf> {
 fn load_data(data_dir: &Path, game_dir: Option<&Path>, explicit_data_dir: bool) -> Result<GameFiles> {
     let files = GameFiles::from_dir(data_dir)?;
     let have_data = files.has_tables();
+    // Tables extracted by an older version have no item pictures: extracted again when the game is at hand.
+    let complete = files.get("hd/items.json").is_some();
     let marker = files.build_id();
     let Some(game_dir) = game_dir else {
         if have_data {
@@ -135,7 +140,7 @@ fn load_data(data_dir: &Path, game_dir: Option<&Path>, explicit_data_dir: bool) 
     }
     let current = casc::dir::build_id(game_dir);
     match (&current, &marker) {
-        (Ok(id), Some(m)) if id == m && have_data => Ok(files),
+        (Ok(id), Some(m)) if id == m && have_data && complete => Ok(files),
         (Err(_), _) if have_data => Ok(files),
         (Err(e), _) => Err(anyhow!("{e:#}")),
         _ => {
@@ -213,7 +218,7 @@ fn main() -> Result<()> {
     }
 
     let game = load_data(&data_dir, game_dir.as_deref(), explicit_data_dir)?;
-    if let Command::Reference { lang, json, output, open, no_characters } = &cli.command {
+    if let Command::Reference { lang, json, output, open, no_characters, no_icons } = &cli.command {
         // The saves are optional here: without them the page is just the reference.
         let owned = match (no_characters, cli.save_dir.clone().map(Ok).unwrap_or_else(find_save_dir)) {
             (true, _) => None,
@@ -224,7 +229,8 @@ fn main() -> Result<()> {
             }
         };
         let data = reference::build(&game, lang, owned, !*json)?;
-        let text = if *json { serde_json::to_string(&data)? + "\n" } else { reference::render(&data)? };
+        let icons = if *no_icons { String::new() } else { reference::icons_script(&game) };
+        let text = if *json { serde_json::to_string(&data)? + "\n" } else { reference::render(&data, &icons)? };
         let path = match output {
             Some(p) if p.as_os_str() == "-" => {
                 print!("{text}");

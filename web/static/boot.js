@@ -7,11 +7,8 @@
   const VERSION = document.currentScript.dataset.v || "";
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const LANG_KEY = "d2assist.lang";
-  const prefs = {
-    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } },
-  };
+  // All browser storage goes through D2Store (storage.js).
+  const revealedCount = () => D2Store.revealedIcons().length;
   /** The game language matching the browser's, if the game has one. */
   function browserLang() {
     const nav = (navigator.language || "en").toLowerCase();
@@ -21,37 +18,13 @@
     return map[nav.slice(0, 2)] || "enUS";
   }
   // The game language picked in the data dialog (or the browser's); the interface follows it.
-  const GAME_LANG = prefs.get(LANG_KEY) || browserLang();
+  const GAME_LANG = D2Store.lang() || browserLang();
   const UI_LOCALE = i18nLanguage(GAME_LANG);
   const tx = i18nTranslator(UI_LOCALE);
   document.documentElement.lang = i18nLanguage(GAME_LANG);
   document.title = tx("page.title");
 
-  // ---------- storage: one IndexedDB object store, keys "game" and "saves" ----------
-  const db = (() => {
-    let opened = null;
-    const open = () => opened || (opened = new Promise((resolve, reject) => {
-      const req = indexedDB.open("d2assist", 1);
-      req.onupgradeneeded = () => req.result.createObjectStore("kv");
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    }));
-    const transact = async (mode, fn) => {
-      const d = await open();
-      return new Promise((resolve, reject) => {
-        const t = d.transaction("kv", mode);
-        const req = fn(t.objectStore("kv"));
-        t.oncomplete = () => resolve(req && req.result);
-        t.onerror = () => reject(t.error);
-        t.onabort = () => reject(t.error || new Error("storage write aborted (out of space?)"));
-      });
-    };
-    return {
-      get: (k) => transact("readonly", (s) => s.get(k)),
-      set: (k, v) => transact("readwrite", (s) => s.put(v, k)),
-      del: (k) => transact("readwrite", (s) => s.delete(k)),
-    };
-  })();
+  const db = D2Store.idb;
 
   // ---------- the worker running the WebAssembly core ----------
   const worker = new Worker(`worker.js?v=${VERSION}`);
@@ -185,11 +158,35 @@
 .d2a-paths span { color: var(--dim); white-space: nowrap; }
 .d2a-paths code { word-break: normal; overflow-wrap: break-word; }
 .d2a-copy { font: inherit; font-size: 12px; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; }
+.d2a-banner { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 16px; background: var(--panel2); border-bottom: 1px solid var(--line); color: var(--text); }
+.d2a-banner .d2a-btn { margin: 0; }
+.d2a-check { display: flex; gap: 8px; align-items: center; color: var(--text); cursor: pointer; margin: 6px 0; }
 .d2a-x { font: inherit; font-size: 18px; background: none; border: 0; color: var(--dim); cursor: pointer; }
 `;
   document.head.appendChild(css);
 
   const PRIVACY = tx("boot.privacy");
+
+  /** The choice about spoiler pictures (an unchecked box until the viewer says otherwise). */
+  const picturesHtml = () => `<label class="d2a-check"><input type="checkbox" id="d2a-spoilers"${D2Store.spoilerIcons() ? " checked" : ""}> ${tx("boot.pics.spoilers")}</label><p>${tx("boot.pics.help")}</p>`;
+
+  /** The item icons from the worker (packed key -> PNG, see GameFiles::pack) as object URLs. */
+  function unpackIcons(blob) {
+    const out = {};
+    if (!blob || blob.length < 4) return out;
+    const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+    const dec = new TextDecoder();
+    let pos = 4; // "D2AF"
+    while (pos + 8 <= blob.length) {
+      const n = view.getUint32(pos, true);
+      const key = dec.decode(blob.subarray(pos + 4, pos + 4 + n));
+      pos += 4 + n;
+      const m = view.getUint32(pos, true);
+      out[key] = URL.createObjectURL(new Blob([blob.subarray(pos + 4, pos + 4 + m)], { type: "image/png" }));
+      pos += 4 + m;
+    }
+    return out;
+  }
 
   // Where the game keeps the saves (the same for Steam and Battle.net on Windows; 2536520 is the game's Steam id).
   const SAVE_PATHS = [
@@ -230,7 +227,12 @@
         <button class="d2a-btn" id="d2a-save-files" ${game ? "" : "disabled"}>${tx("boot.saves.files")}</button>
         <div class="d2a-err"></div>
       </div>
+      <div class="d2a-step" data-box>
+        <h3>${tx("boot.pics.title")}</h3>
+        ${picturesHtml()}
+      </div>
     </div>`;
+    $("#d2a-spoilers").addEventListener("change", (e) => D2Store.setSpoilerIcons(e.target.checked));
     action($("#d2a-game"), importGame, tx("boot.busy.game"));
     action($("#d2a-game-files"), importGameFiles, tx("boot.busy.game"));
     action($("#d2a-saves"), importSaveFolder, tx("boot.busy.saves"));
@@ -238,7 +240,7 @@
   }
 
   /** The "data" button and dialog shown next to the reference. */
-  function dataDialog(game, saves) {
+  function dataDialog(game, saves, hasIcons) {
     const data = window.DATA;
     const chars = data.owned ? data.owned.characters : [];
     const gear = Object.assign(document.createElement("button"), { className: "d2a-gear", textContent: tx("boot.data"), title: tx("boot.data.title") });
@@ -267,6 +269,20 @@
         <div class="d2a-err"></div>
       </section>
       <section data-box>
+        <h3>${tx("boot.dialog.pics")}</h3>
+        ${hasIcons ? "" : `<p class="d2a-err">${tx("boot.pics.missing")}</p>`}
+        ${picturesHtml()}
+        ${revealedCount() ? `<button class="d2a-btn" id="d2a-hide-revealed">${tx("boot.pics.hideAgain", { count: revealedCount() })}</button>` : ""}
+      </section>
+      <section data-box>
+        <h3>${tx("boot.backup.title")}</h3>
+        <p>${tx("boot.backup.help")}</p>
+        <button class="d2a-btn" id="d2a-backup-save">${tx("boot.backup.export")}</button>
+        <button class="d2a-btn" id="d2a-backup-load">${tx("boot.backup.import")}</button>
+        <div id="d2a-backup-preview"></div>
+        <div class="d2a-err"></div>
+      </section>
+      <section data-box>
         <h3>${tx("boot.dialog.forgetAll.title")}</h3>
         <p>${tx("boot.dialog.forgetAll.help")}</p>
         <button class="d2a-btn" id="d2a-forget-all">${tx("boot.dialog.forgetAll")}</button>
@@ -281,6 +297,26 @@
     action(dlg.querySelector("#d2a-game-files"), importGameFiles, tx("boot.busy.game"));
     action(dlg.querySelector("#d2a-saves"), importSaveFolder, tx("boot.busy.saves"));
     action(dlg.querySelector("#d2a-save-files"), importSaveFiles, tx("boot.busy.saves"));
+    // Backup: save everything the user made into one file; restoring shows what the file holds first.
+    dlg.querySelector("#d2a-backup-save").addEventListener("click", () => D2Store.downloadBackup());
+    action(dlg.querySelector("#d2a-backup-load"), async () => {
+      const files = await pickWithInput({ accept: ".json,application/json" });
+      if (!files) return false;
+      let data;
+      try { data = D2Store.parseBackup(await files[0].text()); } catch (e) { throw new Error(tx("backup.error." + e.message)); }
+      const sum = D2Store.summary(data);
+      const box = dlg.querySelector("#d2a-backup-preview");
+      box.innerHTML = `<p>${tx("boot.backup.preview", { file: esc(files[0].name), date: esc(new Date(sum.exported).toLocaleString(UI_LOCALE)), tracked: sum.tracked, characters: sum.characters, revealed: sum.revealed, saves: sum.saves })}</p>
+        <button class="d2a-btn main" id="d2a-backup-apply">${tx("boot.backup.apply")}</button>`;
+      action(box.querySelector("#d2a-backup-apply"), async () => {
+        try { await D2Store.importData(data); } catch (e) { throw new Error(tx("backup.error." + e.message)); }
+        return true;
+      });
+      return false;
+    });
+    const hideAgain = dlg.querySelector("#d2a-hide-revealed");
+    if (hideAgain) hideAgain.addEventListener("click", () => { D2Store.setRevealedIcons([]); location.reload(); });
+    dlg.querySelector("#d2a-spoilers").addEventListener("change", (e) => { D2Store.setSpoilerIcons(e.target.checked); location.reload(); });
     const forgetSaves = dlg.querySelector("#d2a-forget-saves");
     if (forgetSaves) action(forgetSaves, async () => { await db.del("saves"); return true; });
     // Two clicks instead of a browser confirm() dialog.
@@ -302,7 +338,7 @@
   function languagePicker(langs, lang, build) {
     const name = (code) => LANGUAGE_NAMES[code] || code;
     $("#meta").innerHTML = `<select id="d2a-lang" title="${tx("boot.language.title")}">${langs.map((l) => `<option value="${esc(l)}"${l === lang ? " selected" : ""}>${esc(name(l))}</option>`).join("")}</select><span>${tx("meta.buildShort", { build: esc(build.slice(0, 8)) })}</span>`;
-    $("#d2a-lang").addEventListener("change", (e) => { prefs.set(LANG_KEY, e.target.value); location.reload(); });
+    $("#d2a-lang").addEventListener("change", (e) => { D2Store.setLang(e.target.value); location.reload(); });
   }
 
   /** Japanese, Korean and Chinese text comes with its own font, so the page does not depend on the
@@ -339,6 +375,15 @@
   }
 
   async function start() {
+    // Ask the browser not to clear this site's storage when space runs low (it may say no).
+    try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) navigator.storage.persist(); } catch (e) { /* not offered */ }
+    // Data written by a newer version of the page (another tab): this one reads it but must not write.
+    if (D2Store.readOnly) {
+      const bar = document.createElement("div");
+      bar.className = "d2a-banner";
+      bar.innerHTML = `<span>${tx("backup.error.STALE_PAGE")}</span> <button class="d2a-btn main" onclick="location.reload()">${tx("boot.reload")}</button>`;
+      document.querySelector("header").after(bar);
+    }
     // The language picked (or the browser's) is the one the data will be in.
     await useCjkFont(GAME_LANG);
     $(".top h1").textContent = tx("page.title");
@@ -361,8 +406,19 @@
       return fail(e.message);
     }
     window.DATA = JSON.parse(built.json);
+    window.D2_ICONS = unpackIcons(built.icons);
     $("#main").innerHTML = "";
-    dataDialog(game, saves);
+    const hasIcons = Object.keys(window.D2_ICONS).length > 0;
+    dataDialog(game, saves, hasIcons);
+    // Game data read by an older version has no item pictures; only reading the folder again brings them.
+    if (!hasIcons) {
+      const bar = document.createElement("div");
+      bar.className = "d2a-banner";
+      bar.dataset.box = "";
+      bar.innerHTML = `<span>${tx("boot.pics.missing")}</span> <button class="d2a-btn main" id="d2a-banner-game">${tx("boot.dialog.gameAgain")}</button><span class="d2a-err"></span>`;
+      document.querySelector("header").after(bar);
+      action(bar.querySelector("#d2a-banner-game"), importGame, tx("boot.busy.game"));
+    }
     if (!(window.DATA.owned && window.DATA.owned.characters.length)) {
       $("#who").innerHTML = `<button class="d2a-gear" id="d2a-add-chars" title="${tx("boot.addChars.title")}">${tx("boot.addChars")}</button>`;
       $("#d2a-add-chars").addEventListener("click", () => document.querySelector(".d2a-gear").click());

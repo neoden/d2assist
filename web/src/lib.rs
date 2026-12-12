@@ -152,6 +152,19 @@ pub unsafe extern "C" fn load_files(ptr: *mut u8, len: usize) -> i32 {
     })
 }
 
+/// The item icons of the loaded game files, packed like [`load_files`] takes them (keys below `icons/`).
+/// Empty when the files have none (extracted by an older version).
+#[no_mangle]
+pub extern "C" fn icons() -> i32 {
+    run(|s| {
+        let mut out = GameFiles::new();
+        for (key, png) in d2assist::icons::all(&s.files) {
+            out.insert(key, png.to_vec());
+        }
+        Ok(if out.is_empty() { Vec::new() } else { out.pack() })
+    })
+}
+
 /// Languages the loaded string tables carry. Output: JSON array of codes.
 #[no_mangle]
 pub extern "C" fn languages() -> i32 {

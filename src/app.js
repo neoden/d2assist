@@ -72,6 +72,28 @@ function monVariant(x) {
 }
 // `asIs`: affixes are pieces of a name ("of the Fox") and keep their case.
 const nameHtml = (x, cls, asIs) => `<span class="${cls || ""}">${esc(asIs ? x.n : cap(x.n))}</span>${x.en ? `<span class="en">${esc(x.en)}</span>` : ""}`;
+// ---------- item pictures ----------
+// Icons come from the game files (CLI: inlined in the page; site: read from the player's install).
+const ICONS = window.D2_ICONS || {};
+// Pictures of unique and set items give away what they look like: they show only when the viewer chose so
+// (the site's data dialog), else each one after a click on its placeholder.
+const SHOW_SPOILERS = D2Store.spoilerIcons();
+// Pictures opened one by one stay open on later visits, per item ("unique:<table name>", "set:<table name>"):
+// several items can share a picture, and opening one says nothing about the others.
+const revealed = new Set(D2Store.revealedIcons());
+function reveal(id) {
+  revealed.add(id);
+  D2Store.setRevealedIcons([...revealed]);
+}
+// `size`: "s" in lists and tables, "m" floated in a card, "l" at its own size at the left of a detail row.
+// `spoiler`: for a unique or set item, its id (spoilerId); nothing for the rest.
+const spoilerId = (kind, x) => (kind === "unique" || kind === "set") && x && x.k ? `${kind}:${x.k}` : "";
+function iconHtml(key, size, spoiler) {
+  const src = key && ICONS[key];
+  if (!src) return "";
+  if (spoiler && !SHOW_SPOILERS && !revealed.has(spoiler)) return `<button class="ic ic-${size} ic-hidden" data-reveal="${esc(spoiler)}" title="${esc(tx("icon.reveal"))}">?</button>`;
+  return `<img class="ic ic-${size}" src="${src}" alt="" loading="lazy">`;
+}
 const link = (sec, q, text) => `<a data-go="${esc(sec)}" data-q="${esc(q)}">${esc(text === undefined ? cap(q) : text)}</a>`;
 function propLine(l, key) {
   const pk = key ? paramKey(key) : "";
@@ -107,7 +129,7 @@ function itemCard(x, cls, extra) {
   const b = baseByCode.get(x.c);
   const tags = `${x.sp === false ? noDropTag : ""}${x.lad ? ladderTag : ""}`;
   const kind = cls === "u" ? "unique" : "set";
-  return `<div class="card"><h3>${star(kind, x.n)}${nameHtml(x, cls)}${tags}</h3>
+  return `<div class="card">${iconHtml(x.ic, "m", spoilerId(kind, x))}<h3>${nameHtml(x, cls)}${tags}${star(kind, x.k)}</h3>
     <div class="sub">${b ? baseLink(x.c) + tierTag(b) : esc(x.c)} · ${tx("reqLvl", { n: x.lr })} · ${tx("qlvl", { n: x.ql })}${x.sp === false ? "" : " · " + link("drops", x.n, tx("link.drops"))}${extra || ""}</div>${haveHtml(ownedOf(kind, x))}${props(x.p, x.pk)}</div>`;
 }
 
@@ -190,7 +212,7 @@ S.runewords = {
     if (show === "ready" ? plan.lack : show === "close" ? !(plan.lack >= 1 && plan.lack <= 2) : false) return false;
     return !F("base", false) || runewordBases(x, pool).length > 0;
   },
-  fav: (x) => isFav("runeword", x.n), own: (x) => ownedOf("runeword", x).length > 0, ownLabel: tx("rw.made"),
+  fav: (x) => isFav("runeword", x.k), own: (x) => ownedOf("runeword", x).length > 0, ownLabel: tx("rw.made"),
   sort(a, b) {
     if (HAS && F("show", "")) {
       const pool = poolOf(curPool()), pa = runePlan(a, pool), pb = runePlan(b, pool), based = (x) => (runewordBases(x, pool).length ? 0 : 1);
@@ -199,9 +221,9 @@ S.runewords = {
     return a.lr - b.lr || a.n.localeCompare(b.n);
   },
   card(x) {
-    const head = `<div class="card"><h3>${star("runeword", x.n)}${nameHtml(x, "w")}${x.lad ? ladderTag : ""}`;
+    const head = `<div class="card"><h3>${nameHtml(x, "w")}${x.lad ? ladderTag : ""}`;
     const sub = `<div class="sub">${tx("sockets", { count: x.runes.length })} · ${x.it.map((t) => link("bases", "type:" + t, typeName(t))).join(", ")}${x.et.length ? ` (${tx("except", { list: esc(typeList(x.et)) })})` : ""} · ${tx("reqLvl", { n: x.lr })}</div>`;
-    if (!HAS) return `${head}</h3><div class="runes">${x.runes.map((c, i) => link("socketables", sockName(c), x.rn[i])).join(" · ")}</div>${sub}${props(x.p, x.pk)}</div>`;
+    if (!HAS) return `${head}${star("runeword", x.k)}</h3><div class="runes">${x.runes.map((c, i) => link("socketables", sockName(c), x.rn[i])).join(" · ")}</div>${sub}${props(x.p, x.pk)}</div>`;
     const pool = poolOf(curPool()), plan = runePlan(x, pool), bases = runewordBases(x, pool), lacking = new Map(plan.missing), seen = new Map();
     const tag = plan.status === 0 ? `<span class="tag ok">${tx("rw.runesReady")}</span>` : plan.status === 1 ? (plan.noGems.length ? `<span class="tag warn">${tx("rw.cubeNeedsGems")}</span>` : `<span class="tag cube">${tx("rw.runesViaCube")}</span>`) : `<span class="tag warn">${tx("rw.missingRunes", { count: plan.lack })}</span>`;
     const runes = x.runes.map((c, i) => {
@@ -212,7 +234,7 @@ S.runewords = {
     }).join(" · ");
     const steps = plan.steps.map((s) => `<div>${s.uses} × ${esc(sockName(s.from))}${s.gem ? ` + ${s.makes} × ${esc(sockName(s.gem))}` : ""}<span class="arrow">→</span>${s.makes} × ${esc(sockName(s.to))}</div>`).join("");
     const baseList = bases.map((o) => `<div>${esc(cap(o.i.name))}${o.i.ethereal ? " " + etherealTag : ""}${o.how ? ` <span class="tag cube" title="${esc(tx("rw.larzuk.title", { count: x.runes.length }))}">${tx("rw.larzuk")}</span>` : ""} <span class="en">${esc(placeOf(o))}</span></div>`).join("");
-    return `${head}${tag}</h3><div class="runes own">${runes}</div>${sub}${haveHtml(ownedOf("runeword", x), "made")}
+    return `${head}${tag}${star("runeword", x.k)}</h3><div class="runes own">${runes}</div>${sub}${haveHtml(ownedOf("runeword", x), "made")}
       ${plan.missing.length ? `<div class="sub">${tx("rw.missing", { list: plan.missing.map(([c, n]) => `<span class="imm">${n} ×</span> ${link("drops", sockName(c))}`).join(", ") })}</div>` : ""}
       ${steps ? `<h4>${tx("rw.cubeFirst")}</h4>${steps}${plan.noGems.length ? `<div class="imm">${tx("rw.noGems", { list: plan.noGems.map(([g, n]) => `${n} × ${esc(sockName(g))}`).join(", ") })}</div>` : ""}` : ""}
       <h4>${tx("rw.baseIOwn")}</h4>${baseList || `<div class="sub" style="margin:0">${tx("rw.noBase", { types: esc(typeList(x.it)), sockets: tx("sockets", { count: x.runes.length }) })}</div>`}
@@ -231,7 +253,7 @@ S.socketables = {
     const made = DATA.cube.filter((c) => c.out.some((o) => o.item === x.c));
     const feeds = DATA.cube.filter((c) => c.in.some((i) => i.item === x.c && i.qty > 1) && c.in.length <= 2);
     const recipe = (c) => `<div>${cubeLine(c)}</div>`;
-    return `<div class="card"><h3>${star("sock", x.c)}${nameHtml(x, x.t === "rune" ? "r" : "m")}</h3><div class="sub">${tx("reqLvl", { n: x.lr })} · ${link("drops", x.n, tx("link.drops"))}</div>${haveHtml(ownedOf("sock", x))}
+    return `<div class="card">${iconHtml(x.ic, "m", false)}<h3>${nameHtml(x, x.t === "rune" ? "r" : "m")}${star("sock", x.c)}</h3><div class="sub">${tx("reqLvl", { n: x.lr })} · ${link("drops", x.n, tx("link.drops"))}</div>${haveHtml(ownedOf("sock", x))}
       <h4>${tx("sock.weapon")}</h4>${props(x.w)}<h4>${esc(tx("sock.armor"))}</h4>${props(x.a)}<h4>${tx("sock.shield")}</h4>${props(x.s)}
       ${made.length || feeds.length ? `<h4>${tx("sock.cube")}</h4>${made.map(recipe).join("")}${feeds.map(recipe).join("")}` : ""}
       ${used.length ? `<h4>${tx("sock.runewords", { count: used.length })}</h4><div>${used.map((r) => link("runewords", r.n)).join(", ")}</div>` : ""}</div>`;
@@ -247,7 +269,7 @@ S.uniques = {
     const b = baseByCode.get(x.c) || {};
     return (!F("type", "") || b.t === F("type")) && (F("tier", "") === "" || b.tier == F("tier")) && (!F("lr", "") || x.lr <= +F("lr"));
   },
-  fav: (x) => isFav("unique", x.n), own: (x) => ownedOf("unique", x).length > 0,
+  fav: (x) => isFav("unique", x.k), own: (x) => ownedOf("unique", x).length > 0,
   sort: (a, b) => a.lr - b.lr || a.n.localeCompare(b.n),
   card: (x) => itemCard(x, "u"),
 };
@@ -258,11 +280,11 @@ S.sets = {
   filters: () => number("lr", tx("f.reqLevelMax"), F("lr", "")),
   match: (x) => !F("lr", "") || Math.max(...x.items.map((i) => i.lr)) <= +F("lr"),
   sort: (a, b) => Math.max(...a.items.map((i) => i.lr)) - Math.max(...b.items.map((i) => i.lr)),
-  fav: (x) => x.items.some((i) => isFav("set", i.n)), own: (x) => x.items.some((i) => ownedOf("set", i).length > 0),
+  fav: (x) => x.items.some((i) => isFav("set", i.k)), own: (x) => x.items.some((i) => ownedOf("set", i).length > 0),
   card: (x) => `<div class="card"><h3>${nameHtml(x, "s")}<span class="tag">${tx("itemsCount", { count: x.items.length })}</span>${HAS && S.sets.own(x) ? `<span class="tag ok">${tx("set.have", { have: x.items.filter((i) => ownedOf("set", i).length).length, count: x.items.length })}</span>` : ""}</h3>
     ${x.partial.map((p) => `<h4>${tx("itemsCount", { count: p.n })}</h4>${props(p.p)}`).join("")}
     ${x.full.length ? `<h4>${tx("set.full")}</h4>${props(x.full)}` : ""}
-    ${x.items.map((i) => `<div class="setitem">${star("set", i.n)}<b>${nameHtml(i, "s")}</b>${i.sp ? "" : noDropTag}
+    ${x.items.map((i) => `<div class="setitem">${iconHtml(i.ic, "m", spoilerId("set", i))}<b>${nameHtml(i, "s")}</b>${i.sp ? "" : noDropTag}${star("set", i.k)}
       <div class="sub">${baseLink(i.c)}${tierTag(baseByCode.get(i.c))} · ${tx("reqLvl", { n: i.lr })} · ${tx("qlvl", { n: i.ql })}${i.sp ? " · " + link("drops", i.n, tx("link.drops")) : ""}</div>${haveHtml(ownedOf("set", i))}${props(i.p, i.pk)}
       ${i.b.map((b) => `<h4>${b.n ? tx("set.with", { count: b.n }) : tx("set.withOther")}</h4>${props(b.p)}`).join("")}</div>`).join("")}</div>`,
 };
@@ -282,7 +304,7 @@ S.bases = {
   // The three tiers of one design stay together: families in order of their normal version, then normal → elite.
   sort: (a, b) => a.k.localeCompare(b.k) || typeName(a.t).localeCompare(typeName(b.t)) || famLevel(a) - famLevel(b) || famKey(a).localeCompare(famKey(b)) || a.tier - b.tier,
   columns: [
-    [tx("col.name"), (x) => star("base", x.c) + nameHtml(x), (x) => x.n],
+    [tx("col.name"), (x) => nameHtml(x) + star("base", x.c), (x) => x.n],
     ...(HAS ? [[tx("bases.col.have"), (x) => { const l = ownedOf("base", x); return l.length ? `<b class="weak" title="${esc(l.map((o) => `${baseItemText(o.i)} — ${placeOf(o)}`).join("\n"))}">${l.length}</b>` : ""; }, (x) => ownedOf("base", x).length, 1, tx("bases.col.have.title")]] : []),
     // A family goes by its normal-tier item; the detail row lists all three.
     [tx("bases.col.family"), (x) => { const b = baseByCode.get(famKey(x)) || x; return b.c === x.c ? esc(cap(b.n)) : link("bases", b.n); }, (x) => (baseByCode.get(famKey(x)) || x).n],
@@ -300,11 +322,11 @@ S.bases = {
     const fam = x.fam.map((c) => baseByCode.get(c)).filter(Boolean);
     const un = DATA.uniques.filter((u) => u.c === x.c), se = setItems.filter((i) => i.c === x.c);
     const rws = DATA.runewords.filter((r) => runewordFits(r, x)), mine = ownedOf("base", x);
-    return `${mine.length ? `<h4 style="margin-top:0">${tx("bases.youHave")}</h4>${mine.map((o) => `<div><span class="weak">${esc(baseItemText(o.i))}</span> <span class="en">${esc(placeOf(o))}</span></div>`).join("")}` : ""}<div class="cols">
+    return `<div class="exp-row">${iconHtml(x.ic, "l", false)}<div class="exp-body">${mine.length ? `<h4 style="margin-top:0">${tx("bases.youHave")}</h4>${mine.map((o) => `<div><span class="weak">${esc(baseItemText(o.i))}</span> <span class="en">${esc(placeOf(o))}</span></div>`).join("")}` : ""}<div class="cols">
       <div><h4>${tx("bases.family")}</h4>${fam.map((b) => `<div>${b.c === x.c ? "<b>" + esc(cap(b.n)) + "</b>" : link("bases", b.n)} <span class="en">${tx("bases.tierQlvl", { tier: TIER[b.tier], n: b.ql })}</span></div>`).join("")}
         <h4>${tx("bases.other")}</h4><div>${[x.dur ? tx("bases.durability", { n: x.dur }) : tx("bases.noDurability"), tx("bases.size", { w: x.sz[0], h: x.sz[1] }), x.h2 ? tx("bases.twoHanded") : "", x.sb ? tx("bases.strBonus", { n: x.sb }) : "", x.db ? tx("bases.dexBonus", { n: x.db }) : "", x.ml ? tx("bases.magicLvl", { n: x.ml }) : "", x.sp ? link("drops", x.n, tx("link.whereDrops")) : tx("bases.noDrop")].filter(Boolean).join(" · ")}</div></div>
       <div><h4>${tx("bases.uniquesSets")}</h4>${un.map((u) => `<div>${link("uniques", u.n)} <span class="en">${tx("lvl", { n: u.lr })}</span></div>`).join("")}${se.map((i) => `<div>${link("sets", i.n)} <span class="en">${esc(cap(i.set))}</span></div>`).join("") || (un.length ? "" : "—")}</div>
-      <div><h4>${tx("bases.runewords", { count: rws.length })}</h4>${rws.map((r) => link("runewords", r.n)).join(", ") || "—"}</div></div>`;
+      <div><h4>${tx("bases.runewords", { count: rws.length })}</h4>${rws.map((r) => link("runewords", r.n)).join(", ") || "—"}</div></div></div></div>`;
   },
 };
 
@@ -529,7 +551,7 @@ S.cube = {
   title: tx("sec.cube"), items: DATA.cube,
   text: (x) => [x.n, ...x.in.flatMap((p) => [p.n, ...cubeFamily(p).map((b) => b.n)]), ...x.out.flatMap((p) => [p.n, ...p.p])].join(" "),
   fav: (x) => isFav("cube", x.n),
-  card: (x) => `<div class="card">${star("cube", x.n)}<div>${cubeLine(x)}</div>${x.out.map((o) => props(o.p)).join("")}
+  card: (x) => `<div class="card"><div>${cubeLine(x)}${star("cube", x.n)}</div>${x.out.map((o) => props(o.p)).join("")}
     <div class="sub" style="margin:6px 0 0">${esc(x.n)}${x.cls ? ` <span class="tag">${esc(x.cls)}</span>` : ""}${x.lad ? ladderTag : ""}</div></div>`,
 };
 
@@ -604,14 +626,9 @@ for (const c of DATA.cube) {
 const POOLS = OWN ? uniq(OWN.characters.map((c) => c.pool)) : [];
 const poolName = (pool) => tx(`pool.${/hardcore/i.test(pool) ? "hardcore" : "softcore"}${/^modern/i.test(pool) ? "" : "Classic"}`);
 const poolLabel = (pool) => `${poolName(pool)}: ${OWN.characters.filter((c) => c.pool === pool).map((c) => c.character.name).join(", ")}`;
-// Browser storage may be unavailable (private window, blocked site data): the page then works without remembering.
-const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } } };
 // The character picked in the header (most recently played first): the whole page shows its items and its tracked list.
-// Its shared stash names the item pool.
-const CHAR_KEY = "d2assist.character";
-// Keys from before the rename to d2assist: carried over once, then dropped.
-for (const k of ["character", "tracked"]) { const old = store.get("d2advisor." + k); if (old !== null && store.get("d2assist." + k) === null) store.set("d2assist." + k, old); if (old !== null && store.get("d2assist." + k) !== null) try { localStorage.removeItem("d2advisor." + k); } catch (e) { /* nothing to drop */ } }
-let charName = store.get(CHAR_KEY);
+// Its shared stash names the item pool. (Browser storage may be unavailable: the page then just does not remember.)
+let charName = D2Store.character();
 const curChar = () => OWN.characters.find((c) => c.character.name === charName) || OWN.characters[0];
 const curPool = () => curChar().pool;
 const poolCache = new Map();
@@ -701,22 +718,23 @@ function haveHtml(list, verb) {
 const baseItemText = (i) => `${cap(i.name)}${i.ethereal ? ", " + tx("tag.ethereal") : ""} · ${i.sockets ? `${tx("sockets", { count: i.sockets })}${(i.socketed || []).length ? ` (${tx("item.filled")})` : ""}` : tx("item.noSockets")}${i.item_level ? " · " + tx("ilvl", { n: i.item_level }) : ""}`;
 
 // ---------- tracked: what the selected character keeps an eye on, kept in the browser ----------
-// { character name: { runeword: [names], unique: [names], set: [item names], base: [codes], sock: [codes], cube: [recipe names] } }
-const FAV_KEY = "d2assist.tracked";
+// Kept per character by ids that do not change with the language (see storage.js): the table name of a runeword,
+// unique or set item (`k`), the code of a base, rune or gem, the description of a cube recipe.
 const FAV_KINDS = ["runeword", "unique", "set", "base", "sock", "cube"].map((k) => [k, tx("kind." + k)]);
-let FAVS = {};
-try { FAVS = JSON.parse(store.get(FAV_KEY) || "{}") || {}; } catch (e) { FAVS = {}; }
+let FAVS = D2Store.tracked();
 const favsOf = (kind) => (HAS && (FAVS[curChar().character.name] || {})[kind]) || [];
 const isFav = (kind, id) => favsOf(kind).includes(id);
 function toggleFav(kind, id) {
   const mine = (FAVS[curChar().character.name] = FAVS[curChar().character.name] || {}), list = (mine[kind] = mine[kind] || []), at = list.indexOf(id);
   if (at < 0) list.push(id); else list.splice(at, 1);
-  store.set(FAV_KEY, JSON.stringify(FAVS));
+  D2Store.setTracked(FAVS);
 }
+// The tracking toggle: a bookmark after an entry's name (and its badges), filled while tracked.
+const bookmarkSvg = (filled) => `<svg class="bm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17l-5.5-3.8-5.5 3.8z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
 function star(kind, id) {
   if (!HAS) return "";
-  const on = isFav(kind, id), who = esc(curChar().character.name);
-  return `<button class="fav${on ? " on" : ""}" data-fav="${kind}" data-id="${esc(id)}" title="${tx(on ? "fav.on.title" : "fav.off.title", { name: who })}">${on ? "★" : "☆"}</button>`;
+  const on = isFav(kind, id), who = esc(curChar().character.name), title = tx(on ? "fav.on.title" : "fav.off.title", { name: who });
+  return `<button class="fav${on ? " on" : ""}" data-fav="${kind}" data-id="${esc(id)}" title="${title}" aria-label="${title}">${bookmarkSvg(on)}</button>`;
 }
 
 // ---------- character sheet ----------
@@ -843,7 +861,7 @@ function trackStatus(kind, def) {
   return `<span class="imm">${tx("track.toFind")}</span> <span class="en">${b ? esc(cap(b.n)) + ", " : ""}${tx("qlvl", { n: def.ql })}${kind === "set" ? ", " + esc(cap(def.set)) : ""}</span>${dropHint(kind, def.n)}`;
 }
 const FAV_DEF = {
-  runeword: (id) => DATA.runewords.find((x) => x.n === id), unique: (id) => DATA.uniques.find((x) => x.n === id), set: (id) => setItems.find((x) => x.n === id),
+  runeword: (id) => DATA.runewords.find((x) => x.k === id), unique: (id) => DATA.uniques.find((x) => x.k === id), set: (id) => setItems.find((x) => x.k === id),
   base: (id) => baseByCode.get(id), sock: (id) => sockByCode.get(id), cube: (id) => DATA.cube.find((x) => x.n === id),
 };
 const FAV_SEC = { runeword: "runewords", unique: "uniques", set: "sets", base: "bases", sock: "socketables", cube: "cube" };
@@ -852,13 +870,13 @@ function trackedHtml() {
   const rows = FAV_KINDS.flatMap(([kind, label]) => favsOf(kind).map((id) => {
     const def = FAV_DEF[kind](id);
     // An entry the game data no longer has (another language, a patch) stays listed so it can be removed.
-    if (!def) return `<tr><td>${star(kind, id)}<span class="en" style="margin:0">${esc(id)}</span></td><td>${label}</td><td><span class="en" style="margin:0">${tx("track.notInData")}</span></td></tr>`;
+    if (!def) return `<tr><td><span class="en" style="margin:0">${esc(id)}</span>${star(kind, id)}</td><td>${label}</td><td><span class="en" style="margin:0">${tx("track.notInData")}</span></td></tr>`;
     const name = kind === "cube" ? `<span class="en" style="margin:0">${esc(def.n)}</span>` : `<a data-go="${FAV_SEC[kind]}" data-q="${esc(def.n)}" class="${FAV_CLASS[kind] || ""}">${esc(cap(def.n))}</a>`;
-    return `<tr><td>${star(kind, id)}${name}</td><td>${label}</td><td>${trackStatus(kind, def)}</td></tr>`;
+    return `<tr><td>${iconHtml(def.ic, "s", spoilerId(kind, def))}${name}${star(kind, id)}</td><td>${label}</td><td>${trackStatus(kind, def)}</td></tr>`;
   }));
   const tools = `<button class="planbtn" id="fav-export">${tx("track.export")}</button> <label class="planbtn" style="cursor:pointer">${tx("track.import")}<input type="file" id="fav-import" accept="application/json,.json" hidden></label>`;
   return `<h2>${tx("track.title")} ${tools}</h2>
-    <p class="note">${rows.length ? "" : tx("track.empty") + " "}${tx("track.note")}</p>
+    <p class="note">${rows.length ? "" : tx("track.empty") + " "}${tx("track.note", { icon: bookmarkSvg(false) })}</p>
     ${rows.length ? `<div class="wrap"><table class="gear tracked-list"><thead><tr><th>${tx("track.col.tracked")}</th><th>${tx("col.kind")}</th><th>${tx("track.col.status")}</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>` : ""}`;
 }
 // Runes and gems of the pool, and Larzuk's unused socket rewards.
@@ -873,7 +891,7 @@ function onHandHtml() {
 function renderSheet() {
   const c = curChar(), sh = sheetOf(c), ch = sh.ch;
   const unmet = (i) => [i.required_level > ch.level ? tx("sheet.needLevel", { n: i.required_level }) : "", i.required_strength > sh.A.str.total ? tx("sheet.needStr", { n: i.required_strength }) : "", i.required_dexterity > sh.A.dex.total ? tx("sheet.needDex", { n: i.required_dexterity }) : ""].filter(Boolean);
-  const itemHtml = (i) => `<details><summary><span class="${i.runeword ? "w" : QUALITY_CLASS[i.quality] || ""}">${esc(cap(i.name))}</span>${i.name !== i.base_name ? ` <span class="en">${esc(cap(i.base_name))}</span>` : ""}${i.ethereal ? etherealTag : ""}${i.defense != null ? `<span class="en">${tx("sheet.def", { n: i.defense })}</span>` : ""}${i.one_hand_damage ? `<span class="en">${tx("sheet.dmg", { d: i.one_hand_damage.join("–") })}</span>` : i.two_hand_damage ? `<span class="en">${tx("sheet.dmg2h", { d: i.two_hand_damage.join("–") })}</span>` : ""}</summary>${props(i.properties)}</details>`;
+  const itemHtml = (i) => `<details><summary><span class="${i.runeword ? "w" : QUALITY_CLASS[i.quality] || ""}">${esc(cap(i.name))}</span>${i.name !== i.base_name ? ` <span class="en">${esc(cap(i.base_name))}</span>` : ""}${i.ethereal ? etherealTag : ""}${i.defense != null ? `<span class="en">${tx("sheet.def", { n: i.defense })}</span>` : ""}${i.one_hand_damage ? `<span class="en">${tx("sheet.dmg", { d: i.one_hand_damage.join("–") })}</span>` : i.two_hand_damage ? `<span class="en">${tx("sheet.dmg2h", { d: i.two_hand_damage.join("–") })}</span>` : ""}</summary><div class="exp-row">${iconHtml(i.icon, "l", false)}<div class="exp-body">${props(i.properties)}</div></div></details>`;
   const gear = SLOTS.map(([, label], n) => {
     const i = sh.worn[n], lacks = i ? unmet(i) : [];
     return `<tr><td>${label}</td><td>${i ? itemHtml(i) : `<span class="en" style="margin:0">${tx("sheet.empty")}</span>`}</td>
@@ -891,7 +909,7 @@ function renderSheet() {
   return `<p class="note"><b style="color:var(--text)">${esc(ch.name)}</b> — ${tx("sheet.note", { class: esc(ch.class), level: ch.level })}</p>
   ${pts.length ? `<p class="note"><span class="var">${tx("sheet.unspent", { list: pts.join(", ") })}</span></p>` : ""}${questsHtml(c)}
   <h2>${tx("sheet.gear")}</h2>
-  <div class="wrap"><table class="gear"><thead><tr><th>${tx("sheet.col.slot")}</th><th>${tx("sheet.col.item")}</th><th>${tx("sheet.col.requires")}</th></tr></thead><tbody>${gear}</tbody></table></div>
+  <div class="wrap"><table class="gear worn"><thead><tr><th>${tx("sheet.col.slot")}</th><th>${tx("sheet.col.item")}</th><th>${tx("sheet.col.requires")}</th></tr></thead><tbody>${gear}</tbody></table></div>
   ${sh.charms.length ? `<p class="count" style="margin-top:8px">${tx("sheet.charms", { list: sh.charms.map((i) => `<span title="${esc((i.properties || []).join("\n").replace(SKILL_MARKS, ""))}">${esc(cap(i.name))}</span>`).join(" · ") })}</p>` : ""}
   ${sh.setNotes.length ? `<p class="count">${tx("sheet.sets", { list: esc(sh.setNotes.join("; ")) })}</p>` : ""}
   <div class="sheet">
@@ -1149,7 +1167,7 @@ S.drops = {
     const others = exact.filter((x) => x !== target);
     const body = rows.slice(0, st.limit).map(({ s, p }) => `<tr><td>${dropSourceName(s)}</td><td>${DROP_SRC[s.kind]}</td><td>${esc(DIFF[s.d])}</td>
       <td class="n">${s.lvlMin !== undefined && s.lvlMin !== s.lvl ? s.lvlMin + "–" : ""}${s.lvl}</td><td class="n"><b>${odds(p)}</b></td><td class="n"><span class="en" style="margin:0">${p < 0.1 ? (p * 100).toPrecision(2) + "%" : ""}</span></td></tr>`).join("");
-    return `<div class="card" style="margin-bottom:12px"><h3>${link(sec, target.n)}${target.en ? `<span class="en">${esc(target.en)}</span>` : ""}<span class="tag">${DROP_KIND[target.kind]}</span></h3>${haveHtml(ownedOf(target.kind === "rune" || target.kind === "gem" ? "sock" : target.kind, target.kind === "unique" || target.kind === "set" ? def : { c: target.code }))}
+    return `<div class="card" style="margin-bottom:12px"><h3>${link(sec, target.n)}${target.en ? `<span class="en">${esc(target.en)}</span>` : ""}<span class="tag">${DROP_KIND[target.kind]}</span></h3>${iconHtml(def.ic, "m", spoilerId(target.kind, def))}${haveHtml(ownedOf(target.kind === "rune" || target.kind === "gem" ? "sock" : target.kind, target.kind === "unique" || target.kind === "set" ? def : { c: target.code }))}
       <div class="sub">${special ? `${baseLink(target.code)}${tierTag(b)} · ${tx("qlvl", { n: def.ql })} <span class="en" style="margin:0">${tx("drop.qlvlNote", { n: def.ql })}</span>${rivals.length ? " · " + tx("drop.sharesBase", { list: rivals.map((x) => link("drops", x.n)).join(", ") }) : ""}` : target.kind === "base" ? `${esc(typeName(b.t))} · ${tx("qlvl", { n: b.ql })} · ${tx("drop.anyQuality")}` : tx("reqLvl", { n: b.lr })}</div>
       ${others.length ? `<div class="sub">${tx("drop.sameName", { list: others.map((x) => `${esc(cap(x.n))} (${DROP_KIND[x.kind]})`).join(", "), kind: DROP_KIND[target.kind] })}</div>` : ""}</div>
       <p class="note">${tx("drop.note", { mf: special ? tx("drop.note.mf", { n: mf }) : "", players: players > 1 ? tx("drop.note.players", { count: players }) : "" })}</p>
@@ -1170,7 +1188,7 @@ S.drops = {
       }
       if (names.length) wanted = `<p class="note"><span class="var">${tx("drop.wanted", { name: esc(curChar().character.name) })}</span> ${uniq(names).map((n) => link("drops", n)).join(" · ")}</p>`;
     }
-    const rows = list.slice(0, st.limit).map((x) => { const b = baseByCode.get(x.code); return `<tr><td>${link("drops", x.n)}${x.en ? `<span class="en">${esc(x.en)}</span>` : ""}</td><td>${DROP_KIND[x.kind]}</td><td>${x.kind === "base" || !b ? esc(b ? typeName(b.t) : "") : esc(cap(b.n))}</td><td class="n">${x.def.ql || ""}</td></tr>`; }).join("");
+    const rows = list.slice(0, st.limit).map((x) => { const b = baseByCode.get(x.code); return `<tr><td>${iconHtml(x.def.ic, "s", spoilerId(x.kind, x.def))}${link("drops", x.n)}${x.en ? `<span class="en">${esc(x.en)}</span>` : ""}</td><td>${DROP_KIND[x.kind]}</td><td>${x.kind === "base" || !b ? esc(b ? typeName(b.t) : "") : esc(cap(b.n))}</td><td class="n">${x.def.ql || ""}</td></tr>`; }).join("");
     return `<p class="note">${tx("drop.pick")}</p>${wanted}
       <p class="count">${list.length ? tx("found", { count: list.length }) : tx("drop.nothing")}</p>
       ${list.length ? `<div class="wrap"><table><thead><tr><th>${tx("drop.col.item")}</th><th>${tx("col.kind")}</th><th>${tx("drop.col.baseType")}</th><th class="n">${tx("col.qlvl")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
@@ -1210,7 +1228,8 @@ function renderWho() {
 // Links that lead to something the selected character tracks get a star in front; their own colour stays. The tracked list itself is left alone: every row there is one.
 function markTracked() {
   if (!HAS) return;
-  const names = { runewords: new Set(favsOf("runeword")), uniques: new Set(favsOf("unique")), sets: new Set(favsOf("set")),
+  const nameOf = (kind) => favsOf(kind).map((id) => (FAV_DEF[kind](id) || {}).n);
+  const names = { runewords: new Set(nameOf("runeword")), uniques: new Set(nameOf("unique")), sets: new Set(nameOf("set")),
     bases: new Set(favsOf("base").map((c) => (baseByCode.get(c) || {}).n)), socketables: new Set(favsOf("sock").map(sockName)) };
   for (const a of document.querySelectorAll("#main a[data-go]")) {
     if (!names[a.dataset.go] || !names[a.dataset.go].has(a.dataset.q) || a.closest(".tracked-list")) continue;
@@ -1226,7 +1245,7 @@ function renderPage() {
   const s = S[st.sec];
   renderNav();
   renderWho();
-  $("#filters").innerHTML = (s.filters ? s.filters() : "") + (HAS && s.fav ? check("fav", tx("f.tracked")) : "") + (HAS && s.own ? check("own", s.ownLabel || tx("f.haveIt")) : "") + (s.params ? paramBar() : "");
+  $("#filters").innerHTML = (s.filters ? s.filters() : "") + (HAS && s.fav ? check("fav", `${bookmarkSvg(true)} ${tx("f.tracked")}`) : "") + (HAS && s.own ? check("own", s.ownLabel || tx("f.haveIt")) : "") + (s.params ? paramBar() : "");
   const custom = s.render && s.render();
   if (custom != null) { $("#main").innerHTML = custom; return; }
   const tokens = tokensOf(st.q);
@@ -1300,31 +1319,38 @@ document.addEventListener("click", (e) => {
   if (nav) { if (nav.dataset.sec !== st.sec) { saveState(); go(nav.dataset.sec, st.q, false, true); } return; }
   const segBtn = t.closest(".seg button");
   if (segBtn) { st.f[st.sec + "." + segBtn.dataset.f] = segBtn.dataset.v; if (segBtn.dataset.f === "diff") { st.f["monsters.diff"] = st.f["areas.diff"] = segBtn.dataset.v; } st.limit = PAGE; render(); return saveState(); }
+  const rv = t.closest("[data-reveal]");
+  if (rv) { reveal(rv.dataset.reveal); const y = window.scrollY; render(); window.scrollTo(0, y); return; }
   const fb = t.closest("[data-fav]");
   if (fb) { toggleFav(fb.dataset.fav, fb.dataset.id); const y = window.scrollY; render(); window.scrollTo(0, y); return; }
-  if (t.id === "fav-export") {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(FAVS, null, 2)], { type: "application/json" }));
-    a.download = "d2assist-tracked.json"; a.click(); URL.revokeObjectURL(a.href);
-    return;
-  }
+  if (t.id === "fav-export") { D2Store.downloadBackup(); return; }
   if (t.id === "more") { st.limit += PAGE * 2; return render(); }
   const th = t.closest("th[data-sort]");
   if (th) { const i = +th.dataset.sort; st.sort = st.sort && st.sort[0] === i ? (st.sort[1] > 0 ? [i, -1] : null) : [i, 1]; return render(); }
   const tr = t.closest("tr.click");
   if (tr) { const id = tr.dataset.id; st.open.has(id) ? st.open.delete(id) : st.open.add(id); render(); }
 });
-// Importing a tracked list saved with "export".
+// Importing a backup saved with "export" (the same file as the site's data dialog makes).
 $("#main").addEventListener("change", (e) => {
   const el = e.target;
   if (el.id !== "fav-import" || !el.files[0]) return;
-  el.files[0].text().then((text) => { try { const data = JSON.parse(text); if (data && typeof data === "object" && !Array.isArray(data)) { FAVS = data; store.set(FAV_KEY, JSON.stringify(FAVS)); } } catch (err) { console.error(err); } render(); });
+  el.files[0].text().then(async (text) => {
+    try { await D2Store.importData(D2Store.parseBackup(text)); location.reload(); } catch (err) { console.error(err); alertLine(tx("backup.error." + (err.message || "BACKUP_UNKNOWN"))); }
+  });
 });
+// A one-line message under the tracked heading (no browser dialogs).
+function alertLine(text) {
+  const p = document.createElement("p");
+  p.className = "note imm";
+  p.textContent = text;
+  const tools = $("#fav-export");
+  (tools ? tools.closest("h2") : $("#main")).after(p);
+}
 // The character picker: everything on the page follows it.
 $("#who").addEventListener("change", (e) => {
   if (e.target.id !== "char") return;
   charName = e.target.value;
-  store.set(CHAR_KEY, charName);
+  D2Store.setCharacter(charName);
   st.limit = PAGE;
   render();
 });

@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 out=${1:-dist}
 
 python3 tools/check-i18n.py
+node tools/test-storage.mjs
 cargo build --release -p d2assist-web --target wasm32-unknown-unknown
 wasm=target/wasm32-unknown-unknown/release/d2assist_web.wasm
 
@@ -16,7 +17,7 @@ if command -v wasm-opt >/dev/null 2>&1; then
 else
     cp "$wasm" "$out/d2assist.wasm"
 fi
-cp src/app.js web/static/boot.js web/static/worker.js "$out/"
+cp src/app.js src/storage.js web/static/boot.js web/static/worker.js "$out/"
 # Interface translations: every catalog in src/i18n, then the lookup code.
 {
     printf 'const I18N_MESSAGES = {'
@@ -32,7 +33,7 @@ cp src/app.js web/static/boot.js web/static/worker.js "$out/"
 
 # Cache-busting tag for the scripts and the module.
 v=$(cat "$out/d2assist.wasm" "$out"/*.js src/page.html | sha256sum | cut -c1-10)
-awk -v v="$v" '{ if ($0 == "<!--SCRIPTS-->") print "<script src=\"i18n.js?v=" v "\"></script>\n<script src=\"boot.js?v=" v "\" data-v=\"" v "\"></script>"; else print }' \
+awk -v v="$v" '{ if ($0 == "<!--SCRIPTS-->") print "<script src=\"i18n.js?v=" v "\"></script>\n<script src=\"storage.js?v=" v "\"></script>\n<script src=\"boot.js?v=" v "\" data-v=\"" v "\"></script>"; else print }' \
     src/page.html > "$out/index.html"
 grep -q "boot.js?v=$v" "$out/index.html" || { echo "page.html has no <!--SCRIPTS--> line" >&2; exit 1; }
 ./web/fetch-fonts.sh "$out"

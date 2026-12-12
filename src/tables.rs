@@ -145,6 +145,8 @@ pub struct GameData {
     /// gems.txt: item code -> [weapon mods, armor/helm mods, shield mods].
     pub gems: HashMap<String, [Vec<Mod>; 3]>,
     pub hirelings: HashMap<u16, (String, String)>,
+    /// Which inventory icon each item uses (empty for game files without icons).
+    pub icons: crate::icons::IconIndex,
 }
 
 /// Strips colour codes and flattens newlines. Localized strings may carry
@@ -441,6 +443,7 @@ impl GameData {
 
         Ok(GameData {
             mark_skills: false,
+            icons: crate::icons::IconIndex::load(files),
             strings,
             raw_strings,
             runeword_keys,

@@ -50,6 +50,9 @@ pub struct ItemOut {
     pub name: String,
     pub base_name: String,
     pub code: String,
+    /// Inventory icon: a key below `icons/` in the extracted game files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(rename = "type")]
     pub item_type: String,
     pub quality: String,
@@ -463,6 +466,9 @@ impl Builder<'_> {
                     let table = if item.quality == ItemQuality::Set { &d.set_items } else { &d.uniques };
                     if let Some(e) = table.get(file_index) {
                         name = d.text(&e.name_key);
+                        if let Some(icon) = d.icons.named(&e.name_key, &item.code_string()) {
+                            out.icon = Some(icon.to_string());
+                        }
                         level_req = e.level_req;
                         if item.quality == ItemQuality::Set && !e.set_key.is_empty() {
                             out.set = Some(d.text(&e.set_key));
@@ -528,6 +534,7 @@ impl Builder<'_> {
         let base_name = base.map(|b| d.text(&b.name_key)).unwrap_or_else(|| code.clone());
         let mut out = ItemOut {
             base_name: base_name.clone(),
+            icon: d.icons.base(&code).map(String::from),
             code,
             item_type: base.and_then(|b| d.item_types.get(&b.item_type)).cloned().unwrap_or_default(),
             quality: format!("{:?}", item.quality).to_lowercase(),
@@ -540,6 +547,9 @@ impl Builder<'_> {
             ..Default::default()
         };
         let mut level_req = self.name(item, &base_name, &mut out).max(base.map_or(0, |b| b.level_req));
+        if let Some(pick) = out.icon.as_deref().and_then(|icon| d.icons.variant(icon, item.variable_gfx_id)) {
+            out.icon = Some(pick);
+        }
 
         // Own stats, then whatever is socketed (the game folds those into the tooltip too).
         let mut stats = self.raw(&item.stats);

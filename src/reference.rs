@@ -13,6 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 /// The web build serves them as separate files; the CLI inlines both.
 pub const PAGE: &str = include_str!("page.html");
 pub const APP: &str = include_str!("app.js");
+/// Browser storage: keys, schema and migrations, the backup file (src/storage.js).
+pub const STORAGE: &str = include_str!("storage.js");
 /// Where the scripts go in the page shell.
 pub const SCRIPTS_PLACEHOLDER: &str = "<!--SCRIPTS-->";
 /// Interface translations: the lookup code and one catalog per language (`src/i18n/<code>.json`).
@@ -131,6 +133,13 @@ impl Ctx<'_> {
             o.insert("en".into(), en.into());
         }
         o.insert("n".into(), name.into());
+    }
+
+    /// The item's inventory icon (key below `icons/`), when the game files have one.
+    fn icon(&self, o: &mut Map<String, Value>, icon: Option<&str>) {
+        if let Some(icon) = icon {
+            o.insert("ic".into(), icon.into());
+        }
     }
 
     /// Tooltip lines for a list of modifiers, random ranges shown as `(low-high)`.
@@ -266,6 +275,7 @@ impl Ctx<'_> {
                 let mut o = Map::new();
                 self.name(&mut o, t.get(row, "namestr"));
                 o.insert("c".into(), code.into());
+                self.icon(&mut o, self.data.icons.base(code));
                 o.insert("k".into(), kind.into());
                 let (ty, ty2) = (t.get(row, "type"), t.get(row, "type2"));
                 o.insert("t".into(), ty.into());
@@ -333,7 +343,10 @@ impl Ctx<'_> {
             }
             let mut o = Map::new();
             self.name(&mut o, key);
+            // The table's own name: a stable id across languages.
+            o.insert("k".into(), key.into());
             o.insert("c".into(), code.into());
+            self.icon(&mut o, self.data.icons.named(key, code));
             o.insert("ql".into(), t.int(row, "lvl").unwrap_or(0).into());
             o.insert("lr".into(), t.int(row, "lvl req").unwrap_or(0).into());
             o.insert("sp".into(), (flag(&t, row, "spawnable") && !flag(&t, row, "disabled")).into());
@@ -363,7 +376,9 @@ impl Ctx<'_> {
             }
             let mut o = Map::new();
             self.name(&mut o, key);
+            o.insert("k".into(), key.into());
             o.insert("c".into(), code.into());
+            self.icon(&mut o, self.data.icons.named(key, code));
             // Some sets are in the table but never drop (Warlord's Glory).
             o.insert("sp".into(), (flag(t, row, "spawnable") && !flag(t, row, "disabled")).into());
             o.insert("ql".into(), t.int(row, "lvl").unwrap_or(0).into());
@@ -432,6 +447,7 @@ impl Ctx<'_> {
             }
             let mut o = Map::new();
             self.name(&mut o, key);
+            o.insert("k".into(), key.into());
             let level = runes.iter().filter_map(|r| self.data.items.get(r)).map(|b| b.level_req).max().unwrap_or(0);
             o.insert("lr".into(), level.into());
             o.insert("rn".into(), json!(runes.iter().map(|r| self.data.text(&format!("{r}L"))).collect::<Vec<_>>()));
@@ -459,6 +475,7 @@ impl Ctx<'_> {
             let mut o = Map::new();
             self.name(&mut o, &base.name_key);
             o.insert("c".into(), code.into());
+            self.icon(&mut o, self.data.icons.base(code));
             o.insert("t".into(), base.item_type.as_str().into());
             o.insert("lr".into(), base.level_req.into());
             let mut stats = Map::new();
@@ -1026,12 +1043,31 @@ impl Ctx<'_> {
     }
 }
 
-/// Wraps the reference data into the self-contained HTML page.
-pub fn render(data: &Value) -> Result<String> {
+/// The item icons as one script for a self-contained page: `window.D2_ICONS = {key: "data:image/png;base64,…"}`.
+pub fn icons_script(files: &GameFiles) -> String {
+    let entries: Vec<String> = crate::icons::all(files).map(|(key, png)| format!("{key:?}:\"data:image/png;base64,{}\"", base64(png))).collect();
+    format!("window.D2_ICONS = {{{}}};\n", entries.join(","))
+}
+
+fn base64(data: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |acc, (i, b)| acc | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// Wraps the reference data into the self-contained HTML page; `icons` is [`icons_script`] or empty.
+pub fn render(data: &Value, icons: &str) -> Result<String> {
     // "</" must not appear inside the inline <script> block.
     let payload = serde_json::to_string(data)?.replace("</", "<\\/");
     let i18n = i18n_script().replace("</", "<\\/");
-    let scripts = format!("<script>\n{i18n}</script>\n<script>\nconst DATA = {payload};\n</script>\n<script>\n{APP}</script>");
+    let storage = STORAGE.replace("</", "<\\/");
+    let scripts = format!("<script>\n{i18n}</script>\n<script>\n{storage}</script>\n<script>\n{icons}const DATA = {payload};\n</script>\n<script>\n{APP}</script>");
     Ok(PAGE.replacen(SCRIPTS_PLACEHOLDER, &scripts, 1))
 }
 
@@ -1119,4 +1155,15 @@ pub fn build(files: &GameFiles, lang: &str, owned: Option<Value>, mark_skills: b
         "owned": owned,
     });
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64() {
+        assert_eq!(super::base64(b"a"), "YQ==");
+        assert_eq!(super::base64(b"ab"), "YWI=");
+        assert_eq!(super::base64(b"abc"), "YWJj");
+        assert_eq!(super::base64(&[0xff, 0xfe, 0x00, 0x01]), "//4AAQ==");
+    }
 }

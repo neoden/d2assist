@@ -251,6 +251,14 @@ fn wanted(path: &str) -> Option<String> {
         }
         return None;
     }
+    // Which inventory icon each item uses (item code / unique / set item -> asset name).
+    if let Some(name) = p.strip_prefix("data/hd/items/").filter(|n| matches!(*n, "items.json" | "uniques.json" | "sets.json")) {
+        return Some(format!("hd/{name}"));
+    }
+    // The inventory icons, in the size of the game's low-end graphics setting.
+    if let Some(rest) = p.strip_prefix("data/hd/global/ui/items/") {
+        return crate::icons::stored_path(rest);
+    }
     // The manifest of the current build spells most of these without the
     // directory separator ("…/lng/stringsitem-names.json"), so accept both.
     let rest = p.strip_prefix("data/local/lng/strings")?;
@@ -271,6 +279,13 @@ pub fn extract(build_config: &str, read: &mut ReadFn) -> Result<GameFiles> {
         for (path, loc) in parse_tvfs(&manifest)? {
             let Some(rel) = wanted(&path) else { continue };
             let data = read_blob(read, &loc).with_context(|| format!("extracting {path}"))?;
+            if rel.starts_with("icons/") {
+                // An icon that does not convert is left out: the page then shows none for it.
+                if let Ok(png) = crate::icons::sprite_to_png(&data) {
+                    out.insert(&rel, png);
+                }
+                continue;
+            }
             out.insert(&rel, data);
         }
     }

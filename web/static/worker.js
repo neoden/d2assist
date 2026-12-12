@@ -91,7 +91,8 @@ const handlers = {
     const sorted = [...saves].sort((a, b) => b.modified - a.modified);
     for (const s of sorted) call("save_add", ...putStr(s.name), ...put(s.bytes));
     const langs = JSON.parse(dec.decode(call("languages")));
-    return { json: dec.decode(call("build_reference", ...putStr(langs.includes(lang) ? lang : "enUS"))), langs };
+    const json = dec.decode(call("build_reference", ...putStr(langs.includes(lang) ? lang : "enUS")));
+    return { json, langs, icons: call("icons") };
   },
 };
 
@@ -101,7 +102,7 @@ self.onmessage = async (e) => {
     await ready;
     if (!wasm) await instantiate();
     const result = handlers[cmd](args);
-    const transfer = result && result.packed ? [result.packed.buffer] : [];
+    const transfer = result ? [result.packed, result.icons].filter(Boolean).map((b) => b.buffer) : [];
     self.postMessage({ id, result }, transfer);
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message ? err.message : err) });
