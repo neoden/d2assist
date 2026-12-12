@@ -508,6 +508,7 @@
   "boot.path.tip": "Dans la fenêtre de choix du dossier, vous pouvez coller le chemin dans la barre d’adresse (sous Linux : Ctrl+L).",
   "boot.copy": "copier",
   "boot.copied": "copié",
+  "icon.random": "L’image change d’un objet à l’autre : une parmi {count}, choisie quand il tombe.",
   "icon.reveal": "afficher l’image (elle révèle l’apparence de l’objet)",
   "boot.pics.title": "3. Images des objets",
   "boot.pics.spoilers": "Afficher tout de suite les images des objets uniques et d’ensemble",

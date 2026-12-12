@@ -508,6 +508,7 @@
   "boot.path.tip": "En el diálogo de carpetas puedes pegar la ruta en la barra de direcciones (en Linux, Ctrl+L).",
   "boot.copy": "copiar",
   "boot.copied": "copiado",
+  "icon.random": "La imagen cambia de un objeto a otro: una de {count}, elegida al caer.",
   "icon.reveal": "mostrar la imagen (revela el aspecto del objeto)",
   "boot.pics.title": "3. Imágenes de objetos",
   "boot.pics.spoilers": "Mostrar ya las imágenes de objetos únicos y de conjunto",

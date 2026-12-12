@@ -508,6 +508,7 @@
   "boot.path.tip": "In the folder dialog you can paste a path into its address bar (Ctrl+L on Linux).",
   "boot.copy": "copy",
   "boot.copied": "copied",
+  "icon.random": "The picture differs from item to item: one of {count}, picked when it drops.",
   "icon.reveal": "show the picture (it gives away what the item looks like)",
   "boot.pics.title": "3. Item pictures",
   "boot.pics.spoilers": "Show pictures of unique and set items right away",

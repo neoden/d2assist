@@ -508,6 +508,7 @@
   "boot.path.tip": "在選擇資料夾的視窗中，可以把路徑貼到網址列（Linux 上按 Ctrl+L）。",
   "boot.copy": "複製",
   "boot.copied": "已複製",
+  "icon.random": "每件物品的圖片各不相同：掉落時從 {count} 種中隨機選出。",
   "icon.reveal": "顯示圖片（會透露物品外觀）",
   "boot.pics.title": "3. 物品圖片",
   "boot.pics.spoilers": "立即顯示獨特與套裝物品的圖片",

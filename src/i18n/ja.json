@@ -508,6 +508,7 @@
   "boot.path.tip": "フォルダー選択画面では、アドレスバーにパスを貼り付けられます（LinuxではCtrl+L）。",
   "boot.copy": "コピー",
   "boot.copied": "コピーしました",
+  "icon.random": "画像はアイテムごとに異なります（ドロップ時に{count}種類から選ばれます）。",
   "icon.reveal": "画像を表示（アイテムの見た目が分かります）",
   "boot.pics.title": "3. アイテム画像",
   "boot.pics.spoilers": "ユニークアイテムとセットアイテムの画像をすぐに表示する",

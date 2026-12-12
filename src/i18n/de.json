@@ -508,6 +508,7 @@
   "boot.path.tip": "Im Ordnerdialog kannst du den Pfad in die Adresszeile einfügen (unter Linux mit Strg+L).",
   "boot.copy": "kopieren",
   "boot.copied": "kopiert",
+  "icon.random": "Das Bild ist bei jedem Exemplar anders: eines von {count}, beim Fund ausgewählt.",
   "icon.reveal": "Bild zeigen (verrät, wie der Gegenstand aussieht)",
   "boot.pics.title": "3. Gegenstandsbilder",
   "boot.pics.spoilers": "Bilder von einzigartigen und Set-Gegenständen sofort zeigen",

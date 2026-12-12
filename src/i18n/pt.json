@@ -508,6 +508,7 @@
   "boot.path.tip": "Na janela de seleção de pasta, você pode colar o caminho na barra de endereço (no Linux, Ctrl+L).",
   "boot.copy": "copiar",
   "boot.copied": "copiado",
+  "icon.random": "A imagem muda de um item para outro: uma de {count}, escolhida quando ele cai.",
   "icon.reveal": "mostrar a imagem (revela a aparência do item)",
   "boot.pics.title": "3. Imagens dos itens",
   "boot.pics.spoilers": "Mostrar logo as imagens de itens únicos e de conjunto",

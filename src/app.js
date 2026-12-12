@@ -87,12 +87,15 @@ function reveal(id) {
 }
 // `size`: "s" in lists and tables, "m" floated in a card, "l" at its own size at the left of a detail row.
 // `spoiler`: for a unique or set item, its id (spoilerId); nothing for the rest.
-const spoilerId = (kind, x) => (kind === "unique" || kind === "set") && x && x.k ? `${kind}:${x.k}` : "";
-function iconHtml(key, size, spoiler) {
+// An item whose picture is picked at random when it drops (`icr`: one of that many) gives nothing away.
+const spoilerId = (kind, x) => (kind === "unique" || kind === "set") && x && x.k && !x.icr ? `${kind}:${x.k}` : "";
+// `x`: the reference entry, for the note on a picture that varies from item to item.
+function iconHtml(key, size, spoiler, x) {
   const src = key && ICONS[key];
   if (!src) return "";
   if (spoiler && !SHOW_SPOILERS && !revealed.has(spoiler)) return `<button class="ic ic-${size} ic-hidden" data-reveal="${esc(spoiler)}" title="${esc(tx("icon.reveal"))}">?</button>`;
-  return `<img class="ic ic-${size}" src="${src}" alt="" loading="lazy">`;
+  const note = x && x.icr ? ` title="${esc(tx("icon.random", { count: x.icr }))}"` : "";
+  return `<img class="ic ic-${size}" src="${src}" alt=""${note} loading="lazy">`;
 }
 const link = (sec, q, text) => `<a data-go="${esc(sec)}" data-q="${esc(q)}">${esc(text === undefined ? cap(q) : text)}</a>`;
 function propLine(l, key) {
@@ -129,7 +132,7 @@ function itemCard(x, cls, extra) {
   const b = baseByCode.get(x.c);
   const tags = `${x.sp === false ? noDropTag : ""}${x.lad ? ladderTag : ""}`;
   const kind = cls === "u" ? "unique" : "set";
-  return `<div class="card">${iconHtml(x.ic, "m", spoilerId(kind, x))}<h3>${nameHtml(x, cls)}${tags}${star(kind, x.k)}</h3>
+  return `<div class="card">${iconHtml(x.ic, "m", spoilerId(kind, x), x)}<h3>${nameHtml(x, cls)}${tags}${star(kind, x.k)}</h3>
     <div class="sub">${b ? baseLink(x.c) + tierTag(b) : esc(x.c)} · ${tx("reqLvl", { n: x.lr })} · ${tx("qlvl", { n: x.ql })}${x.sp === false ? "" : " · " + link("drops", x.n, tx("link.drops"))}${extra || ""}</div>${haveHtml(ownedOf(kind, x))}${props(x.p, x.pk)}</div>`;
 }
 
@@ -284,7 +287,7 @@ S.sets = {
   card: (x) => `<div class="card"><h3>${nameHtml(x, "s")}<span class="tag">${tx("itemsCount", { count: x.items.length })}</span>${HAS && S.sets.own(x) ? `<span class="tag ok">${tx("set.have", { have: x.items.filter((i) => ownedOf("set", i).length).length, count: x.items.length })}</span>` : ""}</h3>
     ${x.partial.map((p) => `<h4>${tx("itemsCount", { count: p.n })}</h4>${props(p.p)}`).join("")}
     ${x.full.length ? `<h4>${tx("set.full")}</h4>${props(x.full)}` : ""}
-    ${x.items.map((i) => `<div class="setitem">${iconHtml(i.ic, "m", spoilerId("set", i))}<b>${nameHtml(i, "s")}</b>${i.sp ? "" : noDropTag}${star("set", i.k)}
+    ${x.items.map((i) => `<div class="setitem">${iconHtml(i.ic, "m", spoilerId("set", i), i)}<b>${nameHtml(i, "s")}</b>${i.sp ? "" : noDropTag}${star("set", i.k)}
       <div class="sub">${baseLink(i.c)}${tierTag(baseByCode.get(i.c))} · ${tx("reqLvl", { n: i.lr })} · ${tx("qlvl", { n: i.ql })}${i.sp ? " · " + link("drops", i.n, tx("link.drops")) : ""}</div>${haveHtml(ownedOf("set", i))}${props(i.p, i.pk)}
       ${i.b.map((b) => `<h4>${b.n ? tx("set.with", { count: b.n }) : tx("set.withOther")}</h4>${props(b.p)}`).join("")}</div>`).join("")}</div>`,
 };
@@ -872,7 +875,7 @@ function trackedHtml() {
     // An entry the game data no longer has (another language, a patch) stays listed so it can be removed.
     if (!def) return `<tr><td><span class="en" style="margin:0">${esc(id)}</span>${star(kind, id)}</td><td>${label}</td><td><span class="en" style="margin:0">${tx("track.notInData")}</span></td></tr>`;
     const name = kind === "cube" ? `<span class="en" style="margin:0">${esc(def.n)}</span>` : `<a data-go="${FAV_SEC[kind]}" data-q="${esc(def.n)}" class="${FAV_CLASS[kind] || ""}">${esc(cap(def.n))}</a>`;
-    return `<tr><td>${iconHtml(def.ic, "s", spoilerId(kind, def))}${name}${star(kind, id)}</td><td>${label}</td><td>${trackStatus(kind, def)}</td></tr>`;
+    return `<tr><td>${iconHtml(def.ic, "s", spoilerId(kind, def), def)}${name}${star(kind, id)}</td><td>${label}</td><td>${trackStatus(kind, def)}</td></tr>`;
   }));
   const tools = `<button class="planbtn" id="fav-export">${tx("track.export")}</button> <label class="planbtn" style="cursor:pointer">${tx("track.import")}<input type="file" id="fav-import" accept="application/json,.json" hidden></label>`;
   return `<h2>${tx("track.title")} ${tools}</h2>
@@ -1167,7 +1170,7 @@ S.drops = {
     const others = exact.filter((x) => x !== target);
     const body = rows.slice(0, st.limit).map(({ s, p }) => `<tr><td>${dropSourceName(s)}</td><td>${DROP_SRC[s.kind]}</td><td>${esc(DIFF[s.d])}</td>
       <td class="n">${s.lvlMin !== undefined && s.lvlMin !== s.lvl ? s.lvlMin + "–" : ""}${s.lvl}</td><td class="n"><b>${odds(p)}</b></td><td class="n"><span class="en" style="margin:0">${p < 0.1 ? (p * 100).toPrecision(2) + "%" : ""}</span></td></tr>`).join("");
-    return `<div class="card" style="margin-bottom:12px"><h3>${link(sec, target.n)}${target.en ? `<span class="en">${esc(target.en)}</span>` : ""}<span class="tag">${DROP_KIND[target.kind]}</span></h3>${iconHtml(def.ic, "m", spoilerId(target.kind, def))}${haveHtml(ownedOf(target.kind === "rune" || target.kind === "gem" ? "sock" : target.kind, target.kind === "unique" || target.kind === "set" ? def : { c: target.code }))}
+    return `<div class="card" style="margin-bottom:12px"><h3>${link(sec, target.n)}${target.en ? `<span class="en">${esc(target.en)}</span>` : ""}<span class="tag">${DROP_KIND[target.kind]}</span></h3>${iconHtml(def.ic, "m", spoilerId(target.kind, def), def)}${haveHtml(ownedOf(target.kind === "rune" || target.kind === "gem" ? "sock" : target.kind, target.kind === "unique" || target.kind === "set" ? def : { c: target.code }))}
       <div class="sub">${special ? `${baseLink(target.code)}${tierTag(b)} · ${tx("qlvl", { n: def.ql })} <span class="en" style="margin:0">${tx("drop.qlvlNote", { n: def.ql })}</span>${rivals.length ? " · " + tx("drop.sharesBase", { list: rivals.map((x) => link("drops", x.n)).join(", ") }) : ""}` : target.kind === "base" ? `${esc(typeName(b.t))} · ${tx("qlvl", { n: b.ql })} · ${tx("drop.anyQuality")}` : tx("reqLvl", { n: b.lr })}</div>
       ${others.length ? `<div class="sub">${tx("drop.sameName", { list: others.map((x) => `${esc(cap(x.n))} (${DROP_KIND[x.kind]})`).join(", "), kind: DROP_KIND[target.kind] })}</div>` : ""}</div>
       <p class="note">${tx("drop.note", { mf: special ? tx("drop.note.mf", { n: mf }) : "", players: players > 1 ? tx("drop.note.players", { count: players }) : "" })}</p>
@@ -1188,7 +1191,7 @@ S.drops = {
       }
       if (names.length) wanted = `<p class="note"><span class="var">${tx("drop.wanted", { name: esc(curChar().character.name) })}</span> ${uniq(names).map((n) => link("drops", n)).join(" · ")}</p>`;
     }
-    const rows = list.slice(0, st.limit).map((x) => { const b = baseByCode.get(x.code); return `<tr><td>${iconHtml(x.def.ic, "s", spoilerId(x.kind, x.def))}${link("drops", x.n)}${x.en ? `<span class="en">${esc(x.en)}</span>` : ""}</td><td>${DROP_KIND[x.kind]}</td><td>${x.kind === "base" || !b ? esc(b ? typeName(b.t) : "") : esc(cap(b.n))}</td><td class="n">${x.def.ql || ""}</td></tr>`; }).join("");
+    const rows = list.slice(0, st.limit).map((x) => { const b = baseByCode.get(x.code); return `<tr><td>${iconHtml(x.def.ic, "s", spoilerId(x.kind, x.def), x.def)}${link("drops", x.n)}${x.en ? `<span class="en">${esc(x.en)}</span>` : ""}</td><td>${DROP_KIND[x.kind]}</td><td>${x.kind === "base" || !b ? esc(b ? typeName(b.t) : "") : esc(cap(b.n))}</td><td class="n">${x.def.ql || ""}</td></tr>`; }).join("");
     return `<p class="note">${tx("drop.pick")}</p>${wanted}
       <p class="count">${list.length ? tx("found", { count: list.length }) : tx("drop.nothing")}</p>
       ${list.length ? `<div class="wrap"><table><thead><tr><th>${tx("drop.col.item")}</th><th>${tx("col.kind")}</th><th>${tx("drop.col.baseType")}</th><th class="n">${tx("col.qlvl")}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}

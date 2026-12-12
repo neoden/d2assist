@@ -508,6 +508,7 @@
   "boot.path.tip": "Nella finestra di scelta della cartella puoi incollare il percorso nella barra degli indirizzi (su Linux con Ctrl+L).",
   "boot.copy": "copia",
   "boot.copied": "copiato",
+  "icon.random": "L’immagine cambia da un oggetto all’altro: una di {count}, scelta quando cade.",
   "icon.reveal": "mostra l’immagine (rivela l’aspetto dell’oggetto)",
   "boot.pics.title": "3. Immagini degli oggetti",
   "boot.pics.spoilers": "Mostra subito le immagini degli oggetti unici e di set",

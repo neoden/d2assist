@@ -142,6 +142,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// A unique or set item's icon. Most rings and amulets have no picture of their own: each one
+    /// that drops gets one of its base's pictures at random (`icr`: how many), so theirs gives nothing away.
+    fn named_icon(&self, o: &mut Map<String, Value>, key: &str, code: &str) {
+        let icons = &self.data.icons;
+        let icon = icons.named(key, code);
+        self.icon(o, icon);
+        if let Some(icon) = icon.filter(|i| Some(*i) == icons.base(code)) {
+            let n = icons.variants(icon);
+            if n > 0 {
+                o.insert("icr".into(), n.into());
+            }
+        }
+    }
+
     /// Tooltip lines for a list of modifiers, random ranges shown as `(low-high)`.
     fn props(&self, mods: &[Mod]) -> Vec<String> {
         self.props_keyed(mods, 0).into_iter().map(|(line, _)| line).collect()
@@ -346,7 +360,7 @@ impl Ctx<'_> {
             // The table's own name: a stable id across languages.
             o.insert("k".into(), key.into());
             o.insert("c".into(), code.into());
-            self.icon(&mut o, self.data.icons.named(key, code));
+            self.named_icon(&mut o, key, code);
             o.insert("ql".into(), t.int(row, "lvl").unwrap_or(0).into());
             o.insert("lr".into(), t.int(row, "lvl req").unwrap_or(0).into());
             o.insert("sp".into(), (flag(&t, row, "spawnable") && !flag(&t, row, "disabled")).into());
@@ -378,7 +392,7 @@ impl Ctx<'_> {
             self.name(&mut o, key);
             o.insert("k".into(), key.into());
             o.insert("c".into(), code.into());
-            self.icon(&mut o, self.data.icons.named(key, code));
+            self.named_icon(&mut o, key, code);
             // Some sets are in the table but never drop (Warlord's Glory).
             o.insert("sp".into(), (flag(t, row, "spawnable") && !flag(t, row, "disabled")).into());
             o.insert("ql".into(), t.int(row, "lvl").unwrap_or(0).into());

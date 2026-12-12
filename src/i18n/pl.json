@@ -508,6 +508,7 @@
   "boot.path.tip": "W oknie wyboru folderu możesz wkleić ścieżkę do paska adresu (w Linuksie Ctrl+L).",
   "boot.copy": "kopiuj",
   "boot.copied": "skopiowano",
+  "icon.random": "Obrazek jest inny dla każdego egzemplarza: jeden z {count}, losowany przy upuszczeniu.",
   "icon.reveal": "pokaż obrazek (zdradza wygląd przedmiotu)",
   "boot.pics.title": "3. Obrazki przedmiotów",
   "boot.pics.spoilers": "Od razu pokazuj obrazki przedmiotów unikatowych i z zestawów",

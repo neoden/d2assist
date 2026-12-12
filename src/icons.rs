@@ -187,6 +187,11 @@ impl IconIndex {
         self.keys.contains(&pick).then_some(pick)
     }
 
+    /// How many pictures an item of this icon can show (`ring1` … `ring5`: 5); 0 when it has one only.
+    pub fn variants(&self, key: &str) -> usize {
+        (1..).take_while(|n| self.keys.contains(&format!("{key}{n}"))).count()
+    }
+
     /// The icon of a unique or set item, by its table name (`index` column), else its base's.
     pub fn named(&self, name: &str, base_code: &str) -> Option<&str> {
         self.named.get(&mapping_name(name)).map(String::as_str).or_else(|| self.base(base_code))

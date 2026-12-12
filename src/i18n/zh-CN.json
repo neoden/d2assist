@@ -508,6 +508,7 @@
   "boot.path.tip": "在选择文件夹的窗口中，可以把路径粘贴到地址栏（Linux 下按 Ctrl+L）。",
   "boot.copy": "复制",
   "boot.copied": "已复制",
+  "icon.random": "每件物品的图片各不相同：掉落时从 {count} 种中随机选出。",
   "icon.reveal": "显示图片（会暴露物品外观）",
   "boot.pics.title": "3. 物品图片",
   "boot.pics.spoilers": "立即显示暗金和套装物品的图片",
