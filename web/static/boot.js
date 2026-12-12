@@ -181,11 +181,31 @@
 .d2a-dialog section { border-top: 1px solid var(--line); padding: 10px 0; }
 .d2a-dialog h3 { font-size: 13px; margin: 0 0 4px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); }
 #meta #d2a-lang { padding: 0 6px; color: var(--text); }
+.d2a-paths { margin: 6px 0; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: baseline; }
+.d2a-paths span { color: var(--dim); white-space: nowrap; }
+.d2a-paths code { word-break: normal; overflow-wrap: break-word; }
+.d2a-copy { font: inherit; font-size: 12px; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; }
 .d2a-x { font: inherit; font-size: 18px; background: none; border: 0; color: var(--dim); cursor: pointer; }
 `;
   document.head.appendChild(css);
 
   const PRIVACY = tx("boot.privacy");
+
+  // Where the game keeps the saves (the same for Steam and Battle.net on Windows; 2536520 is the game's Steam id).
+  const SAVE_PATHS = [
+    ["boot.path.windows", "%USERPROFILE%\\Saved Games\\Diablo II Resurrected"],
+    ["boot.path.linux", "~/.local/share/Steam/steamapps/compatdata/2536520/pfx/drive_c/users/steamuser/Saved Games/Diablo II Resurrected"],
+    ["boot.path.flatpak", "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/compatdata/2536520/pfx/drive_c/users/steamuser/Saved Games/Diablo II Resurrected"],
+  ];
+  const savePathsHtml = () => `<div class="d2a-paths">${SAVE_PATHS.map(([label, path]) =>
+    `<span>${tx(label)}</span><code>${esc(path).replace(/([\/\\])/g, "$1<wbr>")}</code><button class="d2a-copy" data-copy="${esc(path)}">${tx("boot.copy")}</button>`).join("")}</div><p>${tx("boot.path.tip")}</p>`;
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (err) { return; }
+    b.textContent = tx("boot.copied");
+    setTimeout(() => { b.textContent = tx("boot.copy"); }, 1500);
+  });
 
   function setupScreen(game) {
     document.body.classList.add("d2a-boot");
@@ -205,6 +225,7 @@
       <div class="d2a-step" data-box>
         <h3>${tx("boot.saves.title")} <span class="tag">${tx("boot.optional")}</span></h3>
         <p>${tx("boot.saves.help")}</p>
+        ${savePathsHtml()}
         <button class="d2a-btn" id="d2a-saves" ${game ? "" : "disabled"}>${tx("boot.saves.choose")}</button>
         <button class="d2a-btn" id="d2a-save-files" ${game ? "" : "disabled"}>${tx("boot.saves.files")}</button>
         <div class="d2a-err"></div>
@@ -239,6 +260,7 @@
         <p>${chars.length ? chars.map((c) => `<b style="color:var(--text)">${esc(c.character.name)}</b> ${esc(c.character.class)} ${c.character.level}`).join(" · ") : tx("boot.dialog.noChars")}
         ${saves.length ? ` <span class="tag">${tx("boot.dialog.saveFiles", { count: saves.length, date: esc(new Date(Math.max(...saves.map((s) => s.modified))).toLocaleString(UI_LOCALE)) })}</span>` : ""}</p>
         ${(data.warnings || []).map((w) => `<p class="d2a-err">${esc(w)}</p>`).join("")}
+        ${savePathsHtml()}
         <button class="d2a-btn main" id="d2a-saves">${tx(saves.length ? "boot.dialog.savesAgain" : "boot.saves.choose")}</button>
         <button class="d2a-btn" id="d2a-save-files">${tx("boot.saves.files")}</button>
         ${saves.length ? `<button class="d2a-btn" id="d2a-forget-saves">${tx("boot.dialog.forgetChars")}</button>` : ""}
