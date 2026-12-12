@@ -47,8 +47,10 @@ done
 # The language picker names every language in itself; cut those few characters into a tiny
 # font that every page can load (see tools/label-font.py).
 venv=target/fonttools
-if [ ! -x "$venv/bin/python" ] || ! "$venv/bin/python" -c "import fontTools, brotli" 2>/dev/null; then
-    python3 -m venv "$venv"
-    "$venv/bin/pip" install -q --disable-pip-version-check fonttools==4.55.0 brotli==1.1.0
+# A half-restored environment (CI caches restore target/ only in part) is made again from scratch.
+if [ "$("$venv/bin/python" -c "import fontTools, brotli; print('ok')" 2>/dev/null)" != ok ]; then
+    python3 -m venv --clear "$venv"
+    "$venv/bin/python" -m pip install -q --disable-pip-version-check fonttools==4.55.0 brotli==1.1.0
 fi
 "$venv/bin/python" tools/label-font.py "$out"
+test -s "$out/fonts/labels.css" || { echo "fonts/labels.css was not made" >&2; exit 1; }
