@@ -1,0 +1,48 @@
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (wasm32 target)
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the site
+        run: ./web/build.sh dist
+      - name: Check that no game data went in
+        run: |
+          ls -la dist
+          # Only our code and the CJK fonts belong there.
+          find dist -type f ! -path 'dist/fonts/*' -printf '%s %p\n'
+          size=$(du -sb --exclude=fonts dist | cut -f1)
+          test "$size" -lt 5000000 || { echo "dist (without fonts) is unexpectedly large ($size bytes)"; exit 1; }
+          bad=$(find dist/fonts -type f ! -name '*.woff2' ! -name font.css ! -name labels.css ! -name LICENSE.txt)
+          test -z "$bad" || { echo "unexpected files in dist/fonts: $bad"; exit 1; }
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
