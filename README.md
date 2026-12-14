@@ -4,6 +4,8 @@ Helper for **Diablo II: Resurrected**: reads your saves and the game tables
 straight from the installed game and turns them into something readable.
 It comes as a command-line tool and as a static web page that does the same in the browser.
 
+![The reference page: runewords checked against the runes and bases you own](screenshots/d2reference.png)
+
 ## Web page
 
 `web/build.sh` builds a static site into `dist/` (HTML, JS and the core compiled
