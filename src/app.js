@@ -743,7 +743,7 @@ function star(kind, id) {
 // ---------- character sheet ----------
 const SLOTS = [["head", tx("slot.head"), ["head"]], ["amulet", tx("slot.amulet"), ["neck"]], ["body", tx("slot.body"), ["tors"]], ["right_hand", tx("slot.rightHand"), ["rarm", "larm"]], ["left_hand", tx("slot.leftHand"), ["rarm", "larm"]],
   ["gloves", tx("slot.gloves"), ["glov"]], ["belt", tx("slot.belt"), ["belt"]], ["boots", tx("slot.boots"), ["feet"]], ["right_ring", tx("slot.ring1"), ["rrin", "lrin"]], ["left_ring", tx("slot.ring2"), ["rrin", "lrin"]]];
-const QUALITY_CLASS = { unique: "u", set: "s", magic: "m", rare: "var", crafted: "r" };
+const QUALITY_CLASS = { unique: "u", set: "s", magic: "m", rare: "var", craft: "r" };
 const isCharm = (i) => { const b = baseByCode.get(i.code); return !!b && b.ts.includes("char") && i.identified; };
 // Stats whose parameter says what they apply to (a class, a skill tab, a skill).
 const KEYED = new Set(["item_addclassskills", "item_addskill_tab", "item_singleskill", "item_nonclassskill"]);
@@ -929,6 +929,67 @@ function renderSheet() {
 }
 
 S.mine = { title: tx("sec.mine"), items: [], render: () => (HAS ? renderSheet() : "") };
+
+// ---------- my items: everything in the saves, one row per item ----------
+// In the order of the game's panels: each character's worn items, mercenary, belt, inventory, cube and stash,
+// then the shared stashes tab by tab; inside a grid, row by row.
+const QUALITY_ORDER = ["inferior", "normal", "superior", "magic", "rare", "craft", "tempered", "set", "unique", "runeword"];
+const qualityOf = (i) => (i.runeword ? "runeword" : i.quality);
+// Worded as in the cube recipes, so a quality has one name across the page.
+const QUALITY_FLAG = { inferior: "low", normal: "nor", superior: "hiq", magic: "mag", rare: "rar", craft: "crf", tempered: "tmp", set: "set", unique: "uni" };
+const qualityLabel = (q) => (q === "runeword" ? tx("kind.runeword") : CUBE_FLAG[QUALITY_FLAG[q]] || q);
+const itemClass = (i) => (i.runeword ? "w" : QUALITY_CLASS[i.quality] || "");
+const itemTypeCode = (i) => (baseByCode.get(i.code) || {}).t || "";
+const itemTypeName = (i) => (itemTypeCode(i) ? typeName(itemTypeCode(i)) : i.type || "");
+const MY_ITEMS = [];
+if (HAS) {
+  const sharedLabel = (file) => tx("place.sharedStash") + (OWN.stashes.length > 1 ? ` (${poolName(file)})` : "");
+  const byGrid = (a, b) => (a.location.y || 0) - (b.location.y || 0) || (a.location.x || 0) - (b.location.x || 0);
+  // `from`: whose it is (the filter's value); `place`: the same for reading, with the container.
+  const add = (i, from, place) => MY_ITEMS.push({ id: MY_ITEMS.length + 1, n: i.name, i, from, place });
+  for (const c of OWN.characters) {
+    const name = c.character.name;
+    for (const k of ["equipped", "mercenary", "belt", "inventory", "cube", "stash", "other"]) {
+      const list = k === "mercenary" ? (c.mercenary || {}).items || [] : c[k] || [];
+      for (const i of k === "equipped" || k === "mercenary" ? list : [...list].sort(byGrid)) add(i, "c:" + name, `${name} · ${WHERE[k]}`);
+    }
+  }
+  for (const s of OWN.stashes) for (const t of s.tabs) for (const i of [...t.items].sort(byGrid)) add(i, "s:" + s.file, `${sharedLabel(s.file)} · ${t.kind === "materials" ? tx("place.materials") : tx("place.tab", { n: t.tab })}`);
+  // Sockets a plain item without any would get from Larzuk: its level picks one of the base's three limits.
+  const larzukSockets = (i, b) => (b && b.sock && !i.sockets && i.item_level && /^(normal|superior)$/.test(i.quality) ? b.sock[i.item_level <= 25 ? 0 : i.item_level <= 40 ? 1 : 2] : 0);
+  S.items = {
+    title: tx("sec.items"), items: MY_ITEMS, tableClass: "gear",
+    text: ({ i, place }) => [i.name, i.base_name, (baseByCode.get(i.code) || {}).en, itemTypeName(i), qualityLabel(qualityOf(i)), i.set, place, ...(i.properties || []), ...(i.socketed || []).map((s) => s.name)].join(" "),
+    filters: () => select("from", tx("col.where"), [["", tx("opt.all")], ...OWN.characters.map((c) => ["c:" + c.character.name, c.character.name]), ...OWN.stashes.map((s) => ["s:" + s.file, sharedLabel(s.file)])], F("from", "")) +
+      select("quality", tx("col.quality"), [["", tx("opt.any")], ...QUALITY_ORDER.filter((q) => MY_ITEMS.some((x) => qualityOf(x.i) === q)).map((q) => [q, qualityLabel(q)])], F("quality", "")) +
+      select("type", tx("f.type"), typeOptions(MY_ITEMS.map((x) => itemTypeCode(x.i)).filter(Boolean)), F("type", "")) +
+      number("ilvl", tx("f.ilvlMin"), F("ilvl", "")) + check("lvl", tx("items.withLevel")),
+    match: ({ i, from }) => (!F("from", "") || from === F("from")) && (!F("quality", "") || qualityOf(i) === F("quality")) && (!F("type", "") || itemTypeCode(i) === F("type")) &&
+      (!F("ilvl", "") || (i.item_level || 0) >= +F("ilvl")) && (!F("lvl", false) || !!i.item_level),
+    columns: [
+      [tx("sheet.col.item"), ({ i }) => `${iconHtml(i.icon, "s", false)}<span class="${itemClass(i)}">${esc(cap(i.name))}</span>${i.name !== i.base_name ? `<span class="en">${esc(cap(i.base_name))}</span>` : ""}${i.quantity > 1 ? ` <b>×${i.quantity}</b>` : ""}${i.ethereal ? etherealTag : ""}${i.identified === false ? `<span class="tag warn">${tx("tag.unidentified")}</span>` : ""}`, (x) => x.n],
+      [tx("col.type"), ({ i }) => esc(itemTypeName(i)), ({ i }) => itemTypeName(i)],
+      [tx("col.quality"), ({ i }) => esc(qualityLabel(qualityOf(i))), ({ i }) => QUALITY_ORDER.indexOf(qualityOf(i))],
+      [tx("col.ilvl"), ({ i }) => num(i.item_level), ({ i }) => i.item_level || 0, 1, tx("col.ilvl.title")],
+      [tx("col.reqLvl"), ({ i }) => num(i.required_level), ({ i }) => i.required_level || 0, 1],
+      [tx("bases.col.sockets"), ({ i }) => (i.sockets ? ((i.socketed || []).length ? `${i.socketed.length}/${i.sockets}` : i.sockets) : ""), ({ i }) => i.sockets || 0, 1],
+      [tx("col.where"), (x) => esc(x.place), (x) => x.id],
+    ],
+    detail({ i }) {
+      const b = baseByCode.get(i.code), sock = sockByCode.get(i.code), larzuk = larzukSockets(i, b);
+      // The reference entry the item is one of, then its base.
+      const entry = i.runeword ? link("runewords", i.runeword) : i.quality === "unique" && DATA.uniques.some((u) => u.n === i.name) ? link("uniques", i.name) : i.quality === "set" && setItems.some((x) => x.n === i.name) ? link("sets", i.name) : sock ? link("socketables", sock.n) : "";
+      const facts = [entry, b && b.k !== "misc" ? baseLink(i.code) + tierTag(b) : "", i.item_level ? tx("ilvl", { n: i.item_level }) : "",
+        i.required_level ? tx("reqLvl", { n: i.required_level }) : "", i.required_strength ? tx("sheet.reqStr", { n: i.required_strength }) : "", i.required_dexterity ? tx("sheet.reqDex", { n: i.required_dexterity }) : "",
+        i.defense != null ? tx("sheet.def", { n: i.defense }) : "", i.one_hand_damage ? tx("sheet.dmg", { d: i.one_hand_damage.join("–") }) : "", i.two_hand_damage ? tx("sheet.dmg2h", { d: i.two_hand_damage.join("–") }) : "",
+        ].filter(Boolean).join(" · ");
+      const socketed = (i.socketed || []).length ? `<div class="sub">${tx("items.socketed", { list: i.socketed.map((s) => (sockByCode.has(s.code) ? link("socketables", sockName(s.code)) : esc(cap(s.name)))).join(" · ") })}</div>`
+        : larzuk ? `<div class="sub"><span class="var">${tx("rw.larzuk.title", { count: larzuk })}</span></div>` : "";
+      const bonuses = (i.set_bonuses || []).map((sb) => `<div class="sub" style="margin:6px 0 0">${tx("set.with", { count: sb.items_required })}</div>${props(sb.properties)}`).join("");
+      return `<div class="exp-row">${iconHtml(i.icon, "l", false)}<div class="exp-body"><div class="sub">${facts}</div>${socketed}${props(i.properties)}${bonuses}</div></div>`;
+    },
+  };
+}
 
 // ---------- drop calculator: who drops an item, and how often ----------
 const DR = DATA.drops;
@@ -1199,7 +1260,7 @@ S.drops = {
   },
 };
 
-const ORDER = [...(HAS ? ["mine"] : []), "runewords", "socketables", "uniques", "sets", "bases", "affixes", "skills", "cube", "monsters", "areas", "drops", "tables"];
+const ORDER = [...(HAS ? ["mine", "items"] : []), "runewords", "socketables", "uniques", "sets", "bases", "affixes", "skills", "cube", "monsters", "areas", "drops", "tables"];
 for (const key of ORDER) for (const x of S[key].items) x._t = () => S[key].text(x);
 
 // ---------- rendering ----------
@@ -1272,7 +1333,7 @@ function renderPage() {
       const open = s.detail && st.open.has(id);
       return `<tr class="${s.detail ? "click" : ""}" data-id="${esc(id)}">${cells}</tr>${open ? `<tr class="exp"><td colspan="${s.columns.length}">${s.detail(x)}</td></tr>` : ""}`;
     }).join("");
-    html += list.length ? `<div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` : "";
+    html += list.length ? `<div class="wrap"><table${s.tableClass ? ` class="${s.tableClass}"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` : "";
   } else {
     html += `<div class="grid"${s.grid ? ` style="grid-template-columns:${s.grid}"` : ""}>${shown.map(s.card).join("")}</div>`;
   }
